@@ -221,7 +221,7 @@ public:
 
             sf::Text posterText;
             posterText.setFont(Theme::FontPrimary);
-            posterText.setCharacterSize(12);
+            posterText.setCharacterSize(Theme::scaleFont(12));
             posterText.setStyle(sf::Text::Bold);
             posterText.setFillColor(sf::Color(148, 163, 184));
             posterText.setString(toSfString("POSTER PHIM"));

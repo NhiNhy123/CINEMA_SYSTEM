@@ -190,6 +190,18 @@ void CinemaUIApp::loadDataFromDatabase() {
                 info.ngaySinh = colStr(4);
                 info.gioiTinh = colStr(5);
                 info.cccd = colStr(6);
+                if (info.cccd.find('E') != std::string::npos || info.cccd.find('e') != std::string::npos) {
+                    try {
+                        long double v = std::stold(info.cccd);
+                        if (v >= 0.0L && v < 1e15L) {
+                            std::ostringstream cOss;
+                            cOss << static_cast<long long>(std::llround(v));
+                            std::string digits = cOss.str();
+                            if (digits.size() < 12) digits.insert(0, 12 - digits.size(), '0');
+                            info.cccd = digits;
+                        }
+                    } catch (...) {}
+                }
                 info.taiKhoan = colStr(7);
                 info.matKhau = colStr(8);
                 info.vaiTro = colStr(9);
@@ -640,7 +652,7 @@ void CinemaUIApp::setupUIComponents() {
 
 void CinemaUIApp::setupNavigation() {
     std::vector<std::pair<std::string, ActiveTab>> navItems;
-    if (currentUserRole == "Admin" || currentUserRole == "Khách") {
+    if (currentUserRole == "Admin") {
         navItems = {
             {"Quản lý Doanh thu",    ActiveTab::Reports},
             {"Quản lý phòng",        ActiveTab::Rooms},
@@ -663,7 +675,7 @@ void CinemaUIApp::setupNavigation() {
     }
 
     navButtons.clear();
-    float startY = (currentUserRole == "Admin" || currentUserRole == "Khách") ? 72.f : 92.f;
+    float startY = (currentUserRole == "Admin") ? 72.f : 92.f;
     float itemH = 39.f;
 
     for (size_t i = 0; i < navItems.size(); ++i) {
@@ -695,9 +707,15 @@ void CinemaUIApp::setupNavigation() {
                 refreshPosShowtimesDropdown();
                 refreshSeatsForShowtime(currentShowtimeId);
             } else if (targetTab == ActiveTab::CRM) {
+                if (currentTab != ActiveTab::CRM) {
+                    switchCrmSubTab(0);
+                }
                 reloadCRMData();
             } else if (targetTab == ActiveTab::ShiftReport) {
                 adminShowHistorySubView = false;
+                adminShiftPickerOpen = false;
+                adminSelectedShiftId.clear();
+                adminSelectedShiftIdx = -1;
                 reloadShiftReportData();
             } else if (targetTab == ActiveTab::Showtimes) {
                 refreshShowtimesDropdowns();
@@ -741,7 +759,7 @@ void CinemaUIApp::setupNavigation() {
     ));
 
     btnLogout->setOnClick([this]() {
-        if (currentUserRole != "Admin" && !shiftIsClosed) {
+        if (currentUserRole != "Admin" && !currentShiftId.empty() && !shiftIsClosed) {
             if (confirmPopup) {
                 confirmPopup->show(
                     "CHƯA CHỐT CA TRỰC",
@@ -796,7 +814,17 @@ void CinemaUIApp::handleEvents() {
         // 1. IF NOT LOGGED IN -> ONLY PROCESS LOGIN
         // ==========================================
         if (!isLoggedIn) {
-            if (event.type == sf::Event::KeyPressed && (event.key.code == sf::Keyboard::Return || event.key.code == sf::Keyboard::Enter)) {
+            if (event.type == sf::Event::KeyPressed && (event.key.code == sf::Keyboard::Return || event.key.code == sf::Keyboard::Enter || event.key.code == sf::Keyboard::Tab)) {
+                if (loginInputUser && loginInputUser->getFocused()) {
+                    loginInputUser->setFocused(false);
+                    if (loginInputPass) loginInputPass->setFocused(true);
+                    continue;
+                }
+                if (event.key.code == sf::Keyboard::Tab && loginInputPass && loginInputPass->getFocused()) {
+                    loginInputPass->setFocused(false);
+                    if (loginInputUser) loginInputUser->setFocused(true);
+                    continue;
+                }
                 std::string u = loginInputUser ? loginInputUser->getText() : "";
                 std::string p = loginInputPass ? loginInputPass->getText() : "";
                 authenticateUser(u, p);
@@ -1032,6 +1060,26 @@ void CinemaUIApp::handleEvents() {
             }
             if (capturedByDropdown) continue;
         }
+        if (currentTab == ActiveTab::SystemLogs) {
+            auto checkLogDrop = [&](std::unique_ptr<DropdownBox>& drop) {
+                if (drop && drop->getExpanded()) {
+                    if (event.type == sf::Event::MouseWheelScrolled) {
+                        capturedByDropdown = drop->handleMouseWheelScrolled(event.mouseWheelScroll.delta, mousePos);
+                    } else if (event.type == sf::Event::MouseButtonPressed) {
+                        capturedByDropdown = drop->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                    } else if (event.type == sf::Event::MouseButtonReleased) {
+                        capturedByDropdown = drop->handleMouseButtonReleased(event.mouseButton.button, mousePos);
+                    } else if (event.type == sf::Event::MouseMoved) {
+                        capturedByDropdown = drop->handleMouseMove(mousePos);
+                    }
+                }
+            };
+            checkLogDrop(auditUserDropdown);
+            if (!capturedByDropdown) checkLogDrop(auditRoleDropdown);
+            if (!capturedByDropdown) checkLogDrop(auditActionDropdown);
+            if (!capturedByDropdown) checkLogDrop(auditPageSizeDropdown);
+            if (capturedByDropdown) continue;
+        }
         if (currentTab == ActiveTab::Reports) {
             auto checkReportDrop = [&](std::unique_ptr<DropdownBox>& drop) {
                 if (drop && drop->getExpanded()) {
@@ -1046,7 +1094,8 @@ void CinemaUIApp::handleEvents() {
                     }
                 }
             };
-            checkReportDrop(reportShiftDropdown);
+            checkReportDrop(reportDateModeDropdown);
+            if (!capturedByDropdown) checkReportDrop(reportShiftDropdown);
             if (!capturedByDropdown) checkReportDrop(reportCashierDropdown);
             if (!capturedByDropdown) checkReportDrop(reportPaymentDropdown);
             if (capturedByDropdown) continue;
@@ -1110,6 +1159,96 @@ void CinemaUIApp::handleEvents() {
             else if (event.type == sf::Event::MouseButtonPressed) b->handleMouseButtonPressed(event.mouseButton.button, mousePos);
             else if (event.type == sf::Event::MouseButtonReleased) b->handleMouseButtonReleased(event.mouseButton.button, mousePos);
         };
+
+        // Enter / Tab navigation across all form input fields
+        static bool skipNextReturnText = false;
+        if (event.type == sf::Event::TextEntered && (event.text.unicode == 13 || event.text.unicode == 10) && skipNextReturnText) {
+            skipNextReturnText = false;
+            continue;
+        }
+        if (event.type == sf::Event::KeyPressed &&
+            (event.key.code == sf::Keyboard::Return || event.key.code == sf::Keyboard::Enter || event.key.code == sf::Keyboard::Tab)) {
+            std::vector<UIInputBox*> chain;
+            switch (currentTab) {
+                case ActiveTab::Movies:
+                    if (movieSubTab == 0) {
+                        chain = {inputMovieId.get(), inputMovieTitle.get(), inputMovieDuration.get(),
+                                 inputMovieReleaseDate.get(), inputMovieEndDate.get(),
+                                 inputMovieGenre.get(), inputMoviePoster.get(), inputMovieDesc.get()};
+                    } else {
+                        chain = {inputGenreId.get(), inputGenreName.get()};
+                    }
+                    break;
+                case ActiveTab::SeatBooking:
+                    chain = {inputPosMemberPhone.get(), inputPosVoucher.get(), inputPosCashGiven.get()};
+                    break;
+                case ActiveTab::CRM:
+                    chain = {inputCrmName.get(), inputCrmPhone.get(), inputCrmEmail.get()};
+                    break;
+                case ActiveTab::ShiftReport:
+                    chain = {inputShiftActualCash.get(), inputAdminManagerPin.get()};
+                    break;
+                case ActiveTab::Concessions:
+                    chain = {inputFnbImage.get(), inputFnbId.get(), inputFnbName.get(), inputFnbPrice.get(), inputFnbNote.get()};
+                    break;
+                case ActiveTab::Rooms:
+                    chain = {inputRoomUUID.get(), inputRoomName.get(), inputRoomCapacity.get()};
+                    break;
+                case ActiveTab::Seats:
+                    if (seatSubTab == 0) {
+                        chain = {inputSeatBatchRows.get(), inputSeatBatchCols.get()};
+                    } else {
+                        chain = {inputSeatTypeName.get(), inputSeatTypePrice.get(), inputSeatTypeDesc.get()};
+                    }
+                    break;
+                case ActiveTab::Showtimes:
+                    chain = {inputStDate.get(), inputStTime.get()};
+                    break;
+                case ActiveTab::Promotions:
+                    chain = {inputPromoId.get(), inputPromoName.get(), inputPromoCode.get(),
+                             inputPromoPercent.get(), inputPromoMaxDiscount.get(),
+                             inputPromoStartDate.get(), inputPromoEndDate.get()};
+                    break;
+                case ActiveTab::Staff:
+                    chain = {inputStaffId.get(), inputStaffName.get(), inputStaffPhone.get(),
+                             inputStaffBirthDate.get(), inputStaffCCCD.get(), inputStaffEmail.get()};
+                    break;
+                case ActiveTab::Accounts:
+                    chain = {inputAccountEmployeeId.get(), inputAccountFullName.get(),
+                             inputAccountUsername.get(), inputAccountPassword.get()};
+                    break;
+                case ActiveTab::Reports:
+                    chain = {inputReportStartDate.get(), inputReportEndDate.get(), reportSearchInput.get()};
+                    break;
+                case ActiveTab::SystemLogs:
+                    chain = {auditSearchInput.get()};
+                    break;
+                default:
+                    break;
+            }
+            chain.erase(std::remove(chain.begin(), chain.end(), nullptr), chain.end());
+            bool advanced = false;
+            for (size_t fi = 0; fi < chain.size(); ++fi) {
+                if (chain[fi]->getFocused()) {
+                    bool isReturnKey = (event.key.code == sf::Keyboard::Return || event.key.code == sf::Keyboard::Enter);
+                    if (isReturnKey && chain[fi]->isActuallyMultiLine()) {
+                        break; // Keep Enter for newlines in multi-line fields
+                    }
+                    if (chain.size() > 1) {
+                        chain[fi]->setFocused(false);
+                        chain[(fi + 1) % chain.size()]->setFocused(true);
+                        advanced = true;
+                    }
+                    break;
+                }
+            }
+            if (advanced) {
+                if (event.key.code == sf::Keyboard::Return || event.key.code == sf::Keyboard::Enter) {
+                    skipNextReturnText = true;
+                }
+                continue;
+            }
+        }
 
         // Active View specific events
         switch (currentTab) {
@@ -1217,6 +1356,9 @@ void CinemaUIApp::handleEvents() {
                     }
                     if (inputMovieDesc) {
                         if (event.type == sf::Event::MouseButtonPressed) inputMovieDesc->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                        else if (event.type == sf::Event::MouseMoved) inputMovieDesc->handleMouseMove(mousePos);
+                        else if (event.type == sf::Event::MouseButtonReleased) inputMovieDesc->handleMouseButtonReleased(event.mouseButton.button, mousePos);
+                        else if (event.type == sf::Event::KeyPressed) inputMovieDesc->handleKeyPressed(event.key);
                         else if (event.type == sf::Event::TextEntered) inputMovieDesc->handleTextEntered(event.text.unicode);
                     }
                     handleBtn(btnSelectGenre);
@@ -1584,56 +1726,346 @@ void CinemaUIApp::handleEvents() {
                 break;
 
             case ActiveTab::SeatBooking:
+                if (posQuickRegModalOpen) {
+                    auto handleRegInput = [&](std::unique_ptr<UIInputBox>& box) {
+                        if (!box) return;
+                        if (event.type == sf::Event::MouseButtonPressed) box->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                        else if (event.type == sf::Event::MouseMoved) box->handleMouseMove(mousePos);
+                        else if (event.type == sf::Event::MouseButtonReleased) box->handleMouseButtonReleased(event.mouseButton.button, mousePos);
+                        else if (event.type == sf::Event::TextEntered) {
+                            box->handleTextEntered(event.text.unicode);
+                            posQuickRegError.clear();
+                        } else if (event.type == sf::Event::KeyPressed) {
+                            box->handleKeyPressed(event.key);
+                            if (event.key.code == sf::Keyboard::Return) {
+                                submitPosQuickRegister();
+                            }
+                        }
+                    };
+                    handleRegInput(inputPosQuickRegPhone);
+                    handleRegInput(inputPosQuickRegName);
+                    handleRegInput(inputPosQuickRegEmail);
+
+                    if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Escape) {
+                        posQuickRegModalOpen = false;
+                        posQuickRegError.clear();
+                    } else if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+                        float qmW = 540.f;
+                        float qmH = 460.f;
+                        float qmX = (1728.f - qmW) * 0.5f;
+                        float qmY = (972.f - qmH) * 0.5f;
+                        bool outside = (mousePos.x < qmX || mousePos.x > qmX + qmW || mousePos.y < qmY || mousePos.y > qmY + qmH);
+                        bool closeX = (mousePos.x >= qmX + qmW - 50.f && mousePos.x <= qmX + qmW - 20.f && mousePos.y >= qmY + 14.f && mousePos.y <= qmY + 44.f);
+                        bool cancelBtn = (mousePos.x >= qmX + qmW - 304.f && mousePos.x <= qmX + qmW - 200.f && mousePos.y >= qmY + qmH - 52.f && mousePos.y <= qmY + qmH - 14.f);
+                        bool saveBtn = (mousePos.x >= qmX + qmW - 188.f && mousePos.x <= qmX + qmW - 24.f && mousePos.y >= qmY + qmH - 52.f && mousePos.y <= qmY + qmH - 14.f);
+                        if (outside || closeX || cancelBtn) {
+                            posQuickRegModalOpen = false;
+                            posQuickRegError.clear();
+                        } else if (saveBtn) {
+                            submitPosQuickRegister();
+                        }
+                    }
+                    break;
+                }
+
+                if (posPointsModalOpen) {
+                    if (inputPosRedeemPoints) {
+                        if (event.type == sf::Event::MouseButtonPressed) inputPosRedeemPoints->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                        else if (event.type == sf::Event::TextEntered) {
+                            if (event.text.unicode == 8 || (event.text.unicode >= '0' && event.text.unicode <= '9')) {
+                                inputPosRedeemPoints->handleTextEntered(event.text.unicode);
+                            }
+                        }
+                    }
+                    if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Escape) {
+                        posPointsModalOpen = false;
+                        break;
+                    }
+                    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+                        float pmX = 604.f, pmY = 306.f, pmW = 520.f, pmH = 340.f;
+                        double subTotal = posSeatTotal + posFnbTotal;
+                        int maxRedeemable = std::min(posMemberPoints, static_cast<int>(subTotal / 100.0));
+
+                        // Outside modal, [×], or "Hủy" -> close without changing order or points
+                        if (mousePos.x < pmX || mousePos.x > pmX + pmW || mousePos.y < pmY || mousePos.y > pmY + pmH ||
+                            (mousePos.x >= pmX + pmW - 50.f && mousePos.x <= pmX + pmW - 20.f && mousePos.y >= pmY + 14.f && mousePos.y <= pmY + 44.f) ||
+                            (mousePos.x >= pmX + pmW - 252.f && mousePos.x <= pmX + pmW - 156.f && mousePos.y >= pmY + pmH - 52.f && mousePos.y <= pmY + pmH - 16.f)) {
+                            posPointsModalOpen = false;
+                            break;
+                        }
+                        // Quick "Dùng tối đa"
+                        if (mousePos.x >= pmX + pmW - 144.f && mousePos.x <= pmX + pmW - 24.f &&
+                            mousePos.y >= pmY + 166.f && mousePos.y <= pmY + 204.f) {
+                            if (inputPosRedeemPoints) inputPosRedeemPoints->setText(std::to_string(std::max(0, maxRedeemable)));
+                            break;
+                        }
+                        // "Xác nhận" -> apply redemption to order (actual DB deduction happens ONLY on successful checkout)
+                        if (mousePos.x >= pmX + pmW - 144.f && mousePos.x <= pmX + pmW - 24.f &&
+                            mousePos.y >= pmY + pmH - 52.f && mousePos.y <= pmY + pmH - 16.f) {
+                            std::string raw = inputPosRedeemPoints ? inputPosRedeemPoints->getText() : "";
+                            std::string digits;
+                            for (char c : raw) if (c >= '0' && c <= '9') digits.push_back(c);
+                            int pts = digits.empty() ? 0 : std::stoi(digits);
+                            if (pts > maxRedeemable) {
+                                if (confirmPopup) {
+                                    confirmPopup->show("VƯỢT QUÁ ĐIỂM KHẢ DỤNG", "Số điểm quy đổi tối đa cho đơn hàng này là " + std::to_string(maxRedeemable) + " điểm.", ButtonStyle::Danger, "Đóng", "");
+                                }
+                                break;
+                            }
+                            posRedeemedPoints = std::max(0, pts);
+                            posPointsModalOpen = false;
+                            recalculatePosTotals();
+                            break;
+                        }
+                    }
+                    break;
+                }
+
+                if (posFnbModalOpen) {
+                    if (inputPosFnbSearch) {
+                        if (event.type == sf::Event::MouseButtonPressed) inputPosFnbSearch->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                        else if (event.type == sf::Event::TextEntered) {
+                            std::string prev = inputPosFnbSearch->getText();
+                            inputPosFnbSearch->handleTextEntered(event.text.unicode);
+                            if (inputPosFnbSearch->getText() != prev) posFnbModalScrollOffset = 0;
+                        }
+                    }
+                    if (event.type == sf::Event::KeyPressed) {
+                        if (event.key.code == sf::Keyboard::Escape) {
+                            posFnbModalOpen = false;
+                            break;
+                        } else if (event.key.code == sf::Keyboard::Tab && inputPosFnbSearch) {
+                            inputPosFnbSearch->setFocused(!inputPosFnbSearch->getFocused());
+                            break;
+                        }
+                    }
+                    if (event.type == sf::Event::MouseWheelScrolled) {
+                        if (event.mouseWheelScroll.delta < 0) posFnbModalScrollOffset++;
+                        else if (event.mouseWheelScroll.delta > 0 && posFnbModalScrollOffset > 0) posFnbModalScrollOffset--;
+                        break;
+                    }
+                    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+                        float modX = 524.f, modY = 206.f, modW = 680.f, modH = 560.f;
+                        // Outside modal or Close [×] or Done button
+                        if (mousePos.x < modX || mousePos.x > modX + modW || mousePos.y < modY || mousePos.y > modY + modH ||
+                            (mousePos.x >= modX + modW - 50.f && mousePos.x <= modX + modW - 20.f && mousePos.y >= modY + 14.f && mousePos.y <= modY + 44.f) ||
+                            (mousePos.x >= modX + modW - 134.f && mousePos.x <= modX + modW - 24.f && mousePos.y >= modY + modH - 50.f && mousePos.y <= modY + modH - 14.f)) {
+                            posFnbModalOpen = false;
+                            break;
+                        }
+                        // Category pills
+                        float catX = modX + 24.f;
+                        float catY = modY + 108.f;
+                        float catW[4] = {84.f, 88.f, 76.f, 80.f};
+                        if (mousePos.y >= catY && mousePos.y <= catY + 30.f) {
+                            for (int c = 0; c < 4; ++c) {
+                                if (mousePos.x >= catX && mousePos.x <= catX + catW[c]) {
+                                    posFnbModalCategory = c;
+                                    posFnbModalScrollOffset = 0;
+                                    break;
+                                }
+                                catX += catW[c] + 10.f;
+                            }
+                        }
+                        // Item selection clicks (strictly exclude discontinued items on both filter & add)
+                        std::string rawQ = inputPosFnbSearch ? inputPosFnbSearch->getText() : "";
+                        std::string qNorm = removeVietnameseDiacritics(rawQ);
+                        std::vector<const FoodAndBeverage*> filteredFnb;
+                        for (const auto& item : fnbList) {
+                            std::string st = item.getTrangThaiKinhDoanh();
+                            if (st == "NgungBan" || st == "Ngưng bán" || st == "HetHang") continue;
+                            std::string loaiNorm = removeVietnameseDiacritics(item.getLoai());
+                            if (posFnbModalCategory == 1 && loaiNorm.find("combo") == std::string::npos) continue;
+                            if (posFnbModalCategory == 2 && loaiNorm.find("bap") == std::string::npos) continue;
+                            if (posFnbModalCategory == 3 && loaiNorm.find("nuoc") == std::string::npos) continue;
+                            if (!qNorm.empty()) {
+                                std::string hay = removeVietnameseDiacritics(item.getTenMatHang() + " " + item.getMaMatHang() + " " + item.getLoai());
+                                if (hay.find(qNorm) == std::string::npos) continue;
+                            }
+                            filteredFnb.push_back(&item);
+                        }
+                        float listY = modY + 150.f;
+                        float rowH = 66.f;
+                        int maxVis = 5;
+                        int totalFnb = static_cast<int>(filteredFnb.size());
+                        for (int i = 0; i < maxVis && (posFnbModalScrollOffset + i) < totalFnb; ++i) {
+                            float ry = listY + static_cast<float>(i) * rowH;
+                            if (mousePos.x >= modX + 24.f && mousePos.x <= modX + modW - 24.f && mousePos.y >= ry && mousePos.y <= ry + rowH - 6.f) {
+                                const FoodAndBeverage* it = filteredFnb[posFnbModalScrollOffset + i];
+                                float qtyBoxX = modX + modW - 134.f;
+                                // Clicking '-' decreases quantity by 1
+                                if (mousePos.x >= qtyBoxX && mousePos.x <= qtyBoxX + 34.f) {
+                                    for (auto fit = posSelectedFnb.begin(); fit != posSelectedFnb.end(); ++fit) {
+                                        if (fit->first == it->getTenMatHang()) {
+                                            posSelectedFnb.erase(fit);
+                                            recalculatePosTotals();
+                                            break;
+                                        }
+                                    }
+                                    break;
+                                }
+                                // Clicking '+' (or elsewhere on row) adds 1 after verifying active status
+                                std::string curSt = it->getTrangThaiKinhDoanh();
+                                if (curSt == "NgungBan" || curSt == "Ngưng bán" || curSt == "HetHang") {
+                                    if (confirmPopup) confirmPopup->show("MÓN ĐÃ NGƯNG BÁN", "Món '" + it->getTenMatHang() + "' hiện đã ngưng kinh doanh và không thể thêm vào đơn!", ButtonStyle::Danger, "Đóng", "");
+                                    break;
+                                }
+                                posSelectedFnb.push_back({it->getTenMatHang(), it->getGiaTien()});
+                                recalculatePosTotals();
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                }
+
+                if (posPromoDropdownOpen) {
+                    if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Escape) {
+                        posPromoDropdownOpen = false;
+                        break;
+                    }
+                    if (event.type == sf::Event::MouseWheelScrolled) {
+                        if (event.mouseWheelScroll.delta < 0) posPromoScrollOffset++;
+                        else if (event.mouseWheelScroll.delta > 0 && posPromoScrollOffset > 0) posPromoScrollOffset--;
+                        break;
+                    }
+                    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+                        float popX = 544.f, popY = 236.f, popW = 640.f, popH = 500.f;
+                        // Close on outside click, [×] button, or "Đóng" button
+                        if (mousePos.x < popX || mousePos.x > popX + popW || mousePos.y < popY || mousePos.y > popY + popH ||
+                            (mousePos.x >= popX + popW - 50.f && mousePos.x <= popX + popW - 20.f && mousePos.y >= popY + 14.f && mousePos.y <= popY + 44.f) ||
+                            (mousePos.x >= popX + popW - 114.f && mousePos.x <= popX + popW - 24.f && mousePos.y >= popY + popH - 48.f && mousePos.y <= popY + popH - 14.f)) {
+                            posPromoDropdownOpen = false;
+                            break;
+                        }
+
+                        std::time_t tNow = std::time(nullptr);
+                        std::tm tmNow = {};
+#ifdef _WIN32
+                        localtime_s(&tmNow, &tNow);
+#else
+                        localtime_r(&tNow, &tmNow);
+#endif
+                        char tBuf[32];
+                        std::snprintf(tBuf, sizeof(tBuf), "%02d/%02d/%04d", tmNow.tm_mday, tmNow.tm_mon + 1, tmNow.tm_year + 1900);
+                        int todayKey = DateFormat::dateKey(std::string(tBuf));
+
+                        std::vector<std::string> matchingCodes;
+                        sqlite3* dbConn = nullptr;
+                        if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
+                            std::string q = "SELECT maCode, ngayBatDau, ngayKetThuc, phamViApDung FROM promotions;";
+                            sqlite3_stmt* stmt = nullptr;
+                            if (sqlite3_prepare_v2(dbConn, q.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+                                while (sqlite3_step(stmt) == SQLITE_ROW) {
+                                    const char* cCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+                                    const char* cStart = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+                                    const char* cEnd = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+                                    const char* cPv = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+                                    std::string codeStr = cCode ? cCode : "";
+                                    std::string startStr = cStart ? cStart : "";
+                                    std::string endStr = cEnd ? cEnd : "";
+                                    std::string pvStr = cPv ? cPv : "All";
+                                    int sKey = DateFormat::dateKey(startStr);
+                                    int eKey = DateFormat::dateKey(endStr);
+                                    if (sKey > 0 && eKey > 0 && sKey > eKey) continue;
+                                    if (sKey > 0 && todayKey < sKey) continue;
+                                    if (eKey > 0 && todayKey > eKey) continue;
+                                    if (!pvStr.empty() && pvStr != "All" && !posSelectedMovieId.empty() && pvStr != posSelectedMovieId) continue;
+                                    matchingCodes.push_back(codeStr);
+                                }
+                                sqlite3_finalize(stmt);
+                            }
+                            sqlite3_close(dbConn);
+                        }
+
+                        float listY = popY + 68.f;
+                        float itemH = 60.f;
+                        int maxItems = 6;
+                        int totalMatching = static_cast<int>(matchingCodes.size());
+                        for (int i = 0; i < maxItems && (posPromoScrollOffset + i) < totalMatching; ++i) {
+                            float iy = listY + static_cast<float>(i) * itemH;
+                            if (mousePos.x >= popX + 24.f && mousePos.x <= popX + popW - 24.f && mousePos.y >= iy && mousePos.y <= iy + itemH - 8.f) {
+                                std::string selCode = matchingCodes[posPromoScrollOffset + i];
+                                if (inputPosVoucher) inputPosVoucher->setText(selCode);
+                                posPromoDropdownOpen = false;
+                                if (btnPosApplyVoucher) btnPosApplyVoucher->triggerClick();
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                }
+
                 handleBtn(btnPosLock);
                 handleBtn(btnPosLogout);
                 handleBtn(btnPosRefresh);
                 handleBtn(btnPosSeatClear);
                 handleBtn(btnPosAddFnb);
                 handleBtn(btnPosApplyMember);
+                handleBtn(btnPosOpenPointsModal);
+                handleBtn(btnPosOpenVoucherPicker);
                 handleBtn(btnPosApplyVoucher);
                 handleBtn(btnPosCheckout);
                 handleBtn(btnPosPrintProforma);
                 handleBtn(btnPosCancel);
 
                 if (inputPosMemberPhone) {
-                    if (event.type == sf::Event::MouseButtonPressed) inputPosMemberPhone->handleMouseButtonPressed(event.mouseButton.button, mousePos);
-                    else if (event.type == sf::Event::TextEntered) inputPosMemberPhone->handleTextEntered(event.text.unicode);
+                    if (event.type == sf::Event::MouseButtonPressed) {
+                        inputPosMemberPhone->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                        if (inputPosMemberPhone->getFocused()) {
+                            posPromoDropdownOpen = false;
+                            posFnbModalOpen = false;
+                            posPointsModalOpen = false;
+                        }
+                    } else if (event.type == sf::Event::TextEntered) {
+                        inputPosMemberPhone->handleTextEntered(event.text.unicode);
+                    }
                 }
                 if (inputPosVoucher) {
                     if (event.type == sf::Event::MouseButtonPressed) {
+                        // Clicking or typing in voucher field does NOT auto-open picker (use "Chọn mã" button)
                         inputPosVoucher->handleMouseButtonPressed(event.mouseButton.button, mousePos);
-                        posPromoDropdownOpen = true;
                     } else if (event.type == sf::Event::TextEntered) {
-                        inputPosVoucher->handleTextEntered(event.text.unicode);
-                        posPromoDropdownOpen = true;
-                        posPromoScrollOffset = 0;
-                    }
-                }
-                if (inputPosCashGiven) {
-                    if (event.type == sf::Event::MouseButtonPressed) inputPosCashGiven->handleMouseButtonPressed(event.mouseButton.button, mousePos);
-                    else if (event.type == sf::Event::TextEntered) {
-                        inputPosCashGiven->handleTextEntered(event.text.unicode);
-                        posCustomCashEdited = true;
-                        recalculatePosTotals();
-                    }
-                }
-
-                // Mouse wheel scroll over NGÀY, PHIM rows or Promo Dropdown
-                if (event.type == sf::Event::MouseWheelScrolled) {
-                    float leftColX = sidebarWidth + 14.f;
-                    float leftColW = 1000.f;
-                    float rightStartX = leftColX + leftColW + 14.f;
-
-                    if (posPromoDropdownOpen) {
-                        float popX = rightStartX + 14.f;
-                        float popY = 566.f;
-                        float popW = 408.f;
-                        float popH = 224.f;
-                        if (mousePos.x >= popX && mousePos.x <= popX + popW && mousePos.y >= popY && mousePos.y <= popY + popH) {
-                            if (event.mouseWheelScroll.delta < 0) posPromoScrollOffset++;
-                            else if (event.mouseWheelScroll.delta > 0 && posPromoScrollOffset > 0) posPromoScrollOffset--;
+                        if (inputPosVoucher->getFocused()) {
+                            inputPosVoucher->handleTextEntered(event.text.unicode);
+                        }
+                    } else if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Enter) {
+                        if (inputPosVoucher->getFocused() && btnPosApplyVoucher) {
+                            btnPosApplyVoucher->triggerClick();
                         }
                     }
+                }
+                if (posPaymentMethod == 0 && inputPosCashGiven) {
+                    if (event.type == sf::Event::MouseButtonPressed) {
+                        inputPosCashGiven->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                        if (inputPosCashGiven->getFocused()) {
+                            posPromoDropdownOpen = false;
+                            posFnbModalOpen = false;
+                            posPointsModalOpen = false;
+                        }
+                    } else if (event.type == sf::Event::TextEntered) {
+                        if (inputPosCashGiven->getFocused()) {
+                            if (event.text.unicode == 8 || (event.text.unicode >= '0' && event.text.unicode <= '9')) {
+                                inputPosCashGiven->handleTextEntered(event.text.unicode);
+                                std::string raw = inputPosCashGiven->getText();
+                                std::string digits;
+                                for (char c : raw) if (c >= '0' && c <= '9') digits.push_back(c);
+                                long long val = 0;
+                                if (!digits.empty()) {
+                                    try { val = std::stoll(digits); } catch (...) { val = 0; }
+                                }
+                                inputPosCashGiven->setText(digits.empty() ? "" : formatNumberDots(val));
+                                posCustomCashEdited = true;
+                                recalculatePosTotals();
+                            }
+                        }
+                    }
+                }
+
+                // Mouse wheel scroll over NGÀY, PHIM rows
+                if (event.type == sf::Event::MouseWheelScrolled) {
+                    float leftColX = sidebarWidth + 14.f;
+                    float leftColW = 948.f;
 
                     if (mousePos.x >= leftColX && mousePos.x <= leftColX + leftColW) {
                         if (mousePos.y >= 80.f && mousePos.y <= 125.f) {
@@ -1662,93 +2094,25 @@ void CinemaUIApp::handleEvents() {
                 // Interactive Clicks on Filter Rows, Seat Matrix, Cart Remove Buttons, and Payment Methods
                 if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
                     float leftColX = sidebarWidth + 14.f;
-                    float leftColW = 1000.f;
+                    float leftColW = 948.f;
                     float rightStartX = leftColX + leftColW + 14.f;
-                    float rightW = 436.f;
+                    float rightW = 450.f;
 
-                    // Check click on Floating Promo Dropdown if open
-                    if (posPromoDropdownOpen) {
-                        float popX = rightStartX + 14.f;
-                        float popY = 566.f;
-                        float popW = 408.f;
-                        float popH = 224.f;
-
-                        if (mousePos.x >= popX && mousePos.x <= popX + popW && mousePos.y >= popY && mousePos.y <= popY + popH) {
-                            float itemH = 46.f;
-                            int maxItems = 4;
-                            float startItemsY = popY + 28.f;
-
-                            std::string query = inputPosVoucher ? inputPosVoucher->getText() : "";
-                            std::string qUpper = query;
-                            std::transform(qUpper.begin(), qUpper.end(), qUpper.begin(), ::toupper);
-                            qUpper.erase(0, qUpper.find_first_not_of(" \t\r\n"));
-                            if (!qUpper.empty()) qUpper.erase(qUpper.find_last_not_of(" \t\r\n") + 1);
-
-                            std::vector<std::pair<std::string, std::string>> matchingList;
-                            sqlite3* dbConn = nullptr;
-                            if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
-                                std::string q = "SELECT maCode, tenKhuyenMai FROM promotions;";
-                                sqlite3_stmt* stmt = nullptr;
-                                if (sqlite3_prepare_v2(dbConn, q.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
-                                    while (sqlite3_step(stmt) == SQLITE_ROW) {
-                                        const char* cCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-                                        const char* cTen = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-                                        std::string codeStr = cCode ? cCode : "";
-                                        std::string tenStr = cTen ? cTen : "";
-                                        std::string codeUpper = codeStr;
-                                        std::string tenUpper = tenStr;
-                                        std::transform(codeUpper.begin(), codeUpper.end(), codeUpper.begin(), ::toupper);
-                                        std::transform(tenUpper.begin(), tenUpper.end(), tenUpper.begin(), ::toupper);
-                                        if (qUpper.empty() || codeUpper.find(qUpper) != std::string::npos || tenUpper.find(qUpper) != std::string::npos) {
-                                            matchingList.push_back({codeStr, tenStr});
-                                        }
-                                    }
-                                    sqlite3_finalize(stmt);
-                                }
-                                sqlite3_close(dbConn);
-                            }
-
-                            int totalMatching = static_cast<int>(matchingList.size());
-                            for (int i = 0; i < maxItems && (posPromoScrollOffset + i) < totalMatching; ++i) {
-                                float iy = startItemsY + static_cast<float>(i) * itemH;
-                                if (mousePos.y >= iy && mousePos.y <= iy + itemH) {
-                                    std::string selCode = matchingList[posPromoScrollOffset + i].first;
-                                    if (inputPosVoucher) inputPosVoucher->setText(selCode);
-                                    posVoucherCode = selCode;
-                                    posVoucherApplied = true;
-                                    if (btnPosApplyVoucher) {
-                                        btnPosApplyVoucher->setText("Đã áp dụng");
-                                        btnPosApplyVoucher->setCustomColors(sf::Color(5, 150, 105), sf::Color(4, 120, 87), sf::Color(6, 95, 70), sf::Color(148, 163, 184));
-                                    }
-                                    posPromoDropdownOpen = false;
-                                    recalculatePosTotals();
-                                    break;
-                                }
-                            }
-                            break;
-                        } else if (mousePos.x >= rightStartX + 14.f && mousePos.x <= rightStartX + 14.f + 304.f &&
-                                   mousePos.y >= 530.f && mousePos.y <= 530.f + 32.f) {
-                            // Click inside input box, keep open
-                        } else {
-                            posPromoDropdownOpen = false;
-                        }
-                    }
-
-                    // 1. Row 1: NGÀY pills & scroll arrows (y = 86.f .. 120.f)
+                    // 1. Row 1: NGÀY pills & scroll arrows (y = 86.f .. 124.f)
                     float dateRowY = 86.f;
                     int maxVisibleDates = 5;
                     int totalDates = static_cast<int>(posAvailableDates.size());
                     float dateStartX = leftColX + 82.f;
-                    float dateBtnW = 136.f;
-                    float dateBtnH = 34.f;
+                    float dateBtnW = 144.f;
+                    float dateBtnH = 38.f;
                     float dateGap = 10.f;
 
                     if (mousePos.y >= dateRowY && mousePos.y <= dateRowY + dateBtnH) {
                         if (totalDates > maxVisibleDates) {
-                            float arrX = leftColX + leftColW - 68.f;
-                            if (mousePos.x >= arrX && mousePos.x <= arrX + 24.f) {
+                            float arrX = leftColX + leftColW - 70.f;
+                            if (mousePos.x >= arrX && mousePos.x <= arrX + 26.f) {
                                 if (posDateScrollOffset > 0) posDateScrollOffset--;
-                            } else if (mousePos.x >= arrX + 28.f && mousePos.x <= arrX + 52.f) {
+                            } else if (mousePos.x >= arrX + 32.f && mousePos.x <= arrX + 58.f) {
                                 if (posDateScrollOffset < totalDates - maxVisibleDates) posDateScrollOffset++;
                             }
                         }
@@ -1756,7 +2120,6 @@ void CinemaUIApp::handleEvents() {
                             float bx = dateStartX + static_cast<float>(i) * (dateBtnW + dateGap);
                             if (mousePos.x >= bx && mousePos.x <= bx + dateBtnW) {
                                 posSelectedDateStr = posAvailableDates[posDateScrollOffset + i];
-                                // Ensure selected movie has showtimes on this date if possible
                                 bool movieHasStOnDate = false;
                                 for (const auto& st : showtimeList) {
                                     if (st.getNgayChieu() == posSelectedDateStr && st.getMaPhim() == posSelectedMovieId) {
@@ -1779,18 +2142,18 @@ void CinemaUIApp::handleEvents() {
                         }
                     }
 
-                    // 2. Row 2: PHIM cards & scroll arrows (y = 130.f .. 176.f)
-                    float movieRowY = 130.f;
+                    // 2. Row 2: PHIM cards & scroll arrows (y = 134.f .. 188.f)
+                    float movieRowY = 134.f;
                     int maxVisibleMovies = 4;
                     int totalMovies = static_cast<int>(posAvailableMovieIds.size());
                     float movieStartX = leftColX + 82.f;
-                    float movieCardW = 204.f;
-                    float movieCardH = 46.f;
+                    float movieCardW = 196.f;
+                    float movieCardH = 54.f;
                     float movieGap = 10.f;
 
                     if (mousePos.y >= movieRowY && mousePos.y <= movieRowY + movieCardH) {
                         if (totalMovies > maxVisibleMovies) {
-                            float arrX = leftColX + leftColW - 68.f;
+                            float arrX = leftColX + leftColW - 64.f;
                             if (mousePos.x >= arrX && mousePos.x <= arrX + 24.f) {
                                 if (posMovieScrollOffset > 0) posMovieScrollOffset--;
                             } else if (mousePos.x >= arrX + 28.f && mousePos.x <= arrX + 52.f) {
@@ -1808,13 +2171,13 @@ void CinemaUIApp::handleEvents() {
                         }
                     }
 
-                    // 3. Row 3: SUẤT cards (y = 186.f .. 240.f)
-                    float stRowY = 186.f;
+                    // 3. Row 3: SUẤT cards (y = 198.f .. 260.f)
+                    float stRowY = 198.f;
                     float stStartX = leftColX + 82.f;
-                    float stCardW = 172.f;
-                    float stCardH = 54.f;
+                    float stCardW = 200.f;
+                    float stCardH = 62.f;
                     float stGap = 10.f;
-                    int maxVisibleSt = 5;
+                    int maxVisibleSt = 4;
                     int totalSt = static_cast<int>(posFilteredShowtimeIds.size());
 
                     if (mousePos.y >= stRowY && mousePos.y <= stRowY + stCardH) {
@@ -1954,21 +2317,25 @@ void CinemaUIApp::handleEvents() {
 
                     // 7. Payment Method Cards Click (Tiền mặt, Quét QR, Thẻ POS)
                     float pmY = 582.f + 32.f;
-                    float pmW = 130.f;
-                    float pmH = 50.f;
-                    float pmGap = 9.f;
+                    float pmW = 134.f;
+                    float pmH = 48.f;
+                    float pmGap = 10.f;
                     if (mousePos.y >= pmY && mousePos.y <= pmY + pmH) {
                         for (int p = 0; p < 3; ++p) {
                             float px = rightStartX + 14.f + static_cast<float>(p) * (pmW + pmGap);
                             if (mousePos.x >= px && mousePos.x <= px + pmW) {
-                                posPaymentMethod = p;
-                                if (posPaymentMethod != 0) {
-                                    posCashGivenAmount = posGrandTotal;
-                                    if (inputPosCashGiven) {
-                                        inputPosCashGiven->setText(formatNumberDots(static_cast<long long>(std::round(posGrandTotal))));
+                                if (posPaymentMethod != p) {
+                                    posPaymentMethod = p;
+                                    if (posPaymentMethod == 0) {
+                                        // Start cash input clean so user enters actual amount received
+                                        posCashGivenAmount = 0.0;
+                                        posCustomCashEdited = false;
+                                        if (inputPosCashGiven) inputPosCashGiven->setText("");
+                                    } else {
+                                        posCashGivenAmount = 0.0;
+                                        posCustomCashEdited = false;
+                                        if (inputPosCashGiven) inputPosCashGiven->setText("");
                                     }
-                                } else {
-                                    posCustomCashEdited = false;
                                     recalculatePosTotals();
                                 }
                                 break;
@@ -1978,8 +2345,25 @@ void CinemaUIApp::handleEvents() {
                 }
                 break;
 
-            case ActiveTab::CRM:
-                if (showCrmAddModal) {
+            case ActiveTab::CRM: {
+                if (crmShowDetailModal) {
+                    if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Escape) {
+                        crmShowDetailModal = false;
+                    } else if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+                        float dmW = 580.f;
+                        float dmH = 440.f;
+                        float dmX = (1728.f - dmW) * 0.5f;
+                        float dmY = (972.f - dmH) * 0.5f;
+                        bool outside = (mousePos.x < dmX || mousePos.x > dmX + dmW || mousePos.y < dmY || mousePos.y > dmY + dmH);
+                        bool closeX = (mousePos.x >= dmX + dmW - 50.f && mousePos.x <= dmX + dmW - 20.f && mousePos.y >= dmY + 14.f && mousePos.y <= dmY + 44.f);
+                        bool closeBtn = (mousePos.x >= dmX + dmW - 124.f && mousePos.x <= dmX + dmW - 24.f && mousePos.y >= dmY + dmH - 52.f && mousePos.y <= dmY + dmH - 16.f);
+                        if (outside || closeX || closeBtn) {
+                            crmShowDetailModal = false;
+                        }
+                    }
+                    break;
+                }
+                if (currentUserRole == "Admin" && showCrmAddModal) {
                     if (event.type == sf::Event::MouseButtonPressed) {
                         if (inputCrmName) inputCrmName->handleMouseButtonPressed(event.mouseButton.button, mousePos);
                         if (inputCrmPhone) inputCrmPhone->handleMouseButtonPressed(event.mouseButton.button, mousePos);
@@ -1994,6 +2378,20 @@ void CinemaUIApp::handleEvents() {
                     break;
                 }
 
+                // Calendar date picker popup (Sub-tab 1)
+                if (crmSubTab == 1 && crmCalPickerTarget != 0) {
+                    if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Escape) {
+                        crmCalPickerTarget = 0;
+                        break;
+                    }
+                    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+                        if (handleCrmDatePickerClick(mousePos)) {
+                            break;
+                        }
+                    }
+                }
+
+                bool crmDropdownWasOpen = (crmTierDropdown && crmTierDropdown->getExpanded());
                 if (crmTierDropdown) {
                     if (event.type == sf::Event::MouseButtonPressed) crmTierDropdown->handleMouseButtonPressed(event.mouseButton.button, mousePos);
                     else if (event.type == sf::Event::MouseButtonReleased) crmTierDropdown->handleMouseButtonReleased(event.mouseButton.button, mousePos);
@@ -2002,137 +2400,161 @@ void CinemaUIApp::handleEvents() {
                 }
 
                 if (crmSearchInput) {
+                    std::string beforeQ = crmSearchInput->getText();
                     if (event.type == sf::Event::MouseButtonPressed) crmSearchInput->handleMouseButtonPressed(event.mouseButton.button, mousePos);
-                    else if (event.type == sf::Event::TextEntered) {
-                        crmSearchInput->handleTextEntered(event.text.unicode);
-                        crmCurrentPage = 0;
+                    else if (event.type == sf::Event::MouseMoved) crmSearchInput->handleMouseMove(mousePos);
+                    else if (event.type == sf::Event::MouseButtonReleased) crmSearchInput->handleMouseButtonReleased(event.mouseButton.button, mousePos);
+                    else if (event.type == sf::Event::TextEntered) crmSearchInput->handleTextEntered(event.text.unicode);
+                    else if (event.type == sf::Event::KeyPressed) {
+                        crmSearchInput->handleKeyPressed(event.key);
+                        if (event.key.code == sf::Keyboard::Return) {
+                            if (crmSubTab == 0) {
+                                crmCustAppliedQuery = crmSearchInput->getText();
+                                crmCustSearchPending = false;
+                                crmCustSearchDebounceTimer = 0.f;
+                                crmCurrentPage = 0;
+                            } else {
+                                applyCrmHistFilters();
+                            }
+                        }
+                    }
+                    if (crmSubTab == 0 && crmSearchInput->getText() != beforeQ) {
+                        if (crmSearchInput->getText().empty()) {
+                            crmCustAppliedQuery.clear();
+                            crmCustSearchPending = false;
+                            crmCustSearchDebounceTimer = 0.f;
+                            crmCurrentPage = 0;
+                        } else {
+                            crmCustSearchDebounceTimer = 0.25f;
+                            crmCustSearchPending = true;
+                        }
                     }
                 }
-                if (crmDateRangeInput) {
-                    if (event.type == sf::Event::MouseButtonPressed) crmDateRangeInput->handleMouseButtonPressed(event.mouseButton.button, mousePos);
-                    else if (event.type == sf::Event::TextEntered) crmDateRangeInput->handleTextEntered(event.text.unicode);
+
+                float crmStartX = sidebarWidth + 24.f;
+                bool clickedCalTrigger = false;
+                if (crmSubTab == 1) {
+                    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left && !crmDropdownWasOpen) {
+                        float cal1X = crmStartX + 682.f + 176.f - 32.f;
+                        float cal2X = crmStartX + 912.f + 176.f - 32.f;
+                        if (mousePos.x >= cal1X && mousePos.x <= cal1X + 28.f && mousePos.y >= 306.f && mousePos.y <= 338.f) {
+                            openCrmDatePicker(1);
+                            clickedCalTrigger = true;
+                        } else if (mousePos.x >= cal2X && mousePos.x <= cal2X + 28.f && mousePos.y >= 306.f && mousePos.y <= 338.f) {
+                            openCrmDatePicker(2);
+                            clickedCalTrigger = true;
+                        }
+                    }
+
+                    if (!clickedCalTrigger) {
+                        auto handleDateInput = [&](std::unique_ptr<UIInputBox>& box) {
+                            if (!box) return;
+                            std::string beforeTxt = box->getText();
+                            if (event.type == sf::Event::MouseButtonPressed) box->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                            else if (event.type == sf::Event::MouseMoved) box->handleMouseMove(mousePos);
+                            else if (event.type == sf::Event::MouseButtonReleased) box->handleMouseButtonReleased(event.mouseButton.button, mousePos);
+                            else if (event.type == sf::Event::TextEntered) box->handleTextEntered(event.text.unicode);
+                            else if (event.type == sf::Event::KeyPressed) {
+                                box->handleKeyPressed(event.key);
+                                if (event.key.code == sf::Keyboard::Return) applyCrmHistFilters();
+                            }
+                            if (box->getText() != beforeTxt) {
+                                crmHistDraftDatePreset = -1;
+                                crmHistDateError.clear();
+                            }
+                        };
+                        handleDateInput(crmFromDateInput);
+                        handleDateInput(crmToDateInput);
+                    }
                 }
 
-                // Handle clicks on Sub-Tab Switcher Bar & Customer Row Actions
-                if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
-                    float startX = sidebarWidth + 24.f;
-                    float tabBarY = 174.f;
-                    float tabW = 176.f;
+                // Handle clicks on Sub-Tab Switcher Bar, Date Presets & History Row Detail Modal
+                if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left && !crmDropdownWasOpen && !clickedCalTrigger) {
+                    float startX = crmStartX;
+                    float pageRight = 1676.f;
+                    float contentW = pageRight - startX;
+                    float tabBarY = 136.f;
+                    float tab0X = startX + 8.f;
+                    float tabW = 212.f;
+                    float tab1X = tab0X + tabW + 8.f;
 
                     // Sub-tab 0: Quản lý Khách hàng
-                    if (mousePos.x >= startX + 10.f && mousePos.x <= startX + 10.f + tabW &&
-                        mousePos.y >= tabBarY + 4.f && mousePos.y <= tabBarY + 42.f) {
-                        if (crmSubTab != 0) {
-                            crmSubTab = 0;
-                            crmCurrentPage = 0;
-                            if (crmTierDropdown) {
-                                crmTierDropdown->setOptions({"Tất cả hạng hội viên", "Hạng Thường (Standard)", "Hạng Thân Thiết / VIP"}, 0);
-                            }
-                        }
+                    if (mousePos.x >= tab0X && mousePos.x <= tab0X + tabW &&
+                        mousePos.y >= tabBarY + 6.f && mousePos.y <= tabBarY + 42.f) {
+                        if (crmSubTab != 0) switchCrmSubTab(0);
                     }
                     // Sub-tab 1: Lịch sử tích điểm
-                    else if (mousePos.x >= startX + 194.f && mousePos.x <= startX + 194.f + tabW &&
-                             mousePos.y >= tabBarY + 4.f && mousePos.y <= tabBarY + 42.f) {
-                        if (crmSubTab != 1) {
-                            crmSubTab = 1;
-                            crmCurrentPage = 0;
-                            if (crmTierDropdown) {
-                                crmTierDropdown->setOptions({"Tất cả loại GD", "+ Tích điểm", "- Đổi điểm"}, 0);
+                    else if (mousePos.x >= tab1X && mousePos.x <= tab1X + tabW &&
+                             mousePos.y >= tabBarY + 6.f && mousePos.y <= tabBarY + 42.f) {
+                        if (crmSubTab != 1) switchCrmSubTab(1);
+                    }
+                    // Date Preset pills on Sub-tab 1 (draft only!)
+                    else if (crmSubTab == 1 && mousePos.y >= 352.f && mousePos.y <= 384.f) {
+                        const float presetWidths[5] = {80.f, 94.f, 80.f, 88.f, 106.f};
+                        float px = startX + 150.f;
+                        for (int p = 0; p < 5; ++p) {
+                            if (mousePos.x >= px && mousePos.x <= px + presetWidths[p]) {
+                                applyCrmHistPreset(p);
+                                break;
                             }
+                            px += presetWidths[p] + 8.f;
                         }
                     }
+                    // Clicking a row in Sub-tab 1 opens read-only Member & Invoice Summary Modal
+                    else if (crmSubTab == 1 && mousePos.x >= startX + 4.f && mousePos.x <= startX + contentW - 4.f) {
+                        float rowStartY = 404.f + 44.f + 42.f;
+                        float rowH = 52.f;
+                        int rowsPerPage = 7;
+                        if (mousePos.y >= rowStartY && mousePos.y < rowStartY + static_cast<float>(rowsPerPage) * rowH) {
+                            std::string q = crmHistAppliedQuery;
+                            std::transform(q.begin(), q.end(), q.begin(), ::tolower);
+                            int filterIdx = crmHistAppliedTypeIdx;
 
-                    // Customer Row Actions in Sub-tab 0: [+ Tích 100đ] and [- Đổi 100đ]
-                    if (crmSubTab == 0) {
-                        std::string q = crmSearchInput ? crmSearchInput->getText() : "";
-                        std::transform(q.begin(), q.end(), q.begin(), ::tolower);
-                        int filterIdx = crmTierDropdown ? crmTierDropdown->getSelectedIndex() : 0;
+                            int fromKey = crmHistAppliedFromDate.empty() ? 0 : DateFormat::dateKey(crmHistAppliedFromDate);
+                            int toKey = crmHistAppliedToDate.empty() ? 0 : DateFormat::dateKey(crmHistAppliedToDate);
 
-                        std::vector<int> filteredIndices;
-                        for (size_t idx = 0; idx < customerList.size(); ++idx) {
-                            const auto& c = customerList[idx];
-                            std::string h = c.getHangThanhVien();
-                            if (filterIdx == 1 && (h != "Thuong" && h != "Standard" && !h.empty())) continue;
-                            if (filterIdx == 2 && (h != "ThanThiet" && h != "VIP" && h != "Bac")) continue;
-                            if (!q.empty()) {
-                                std::string hay = c.getMaKH() + " " + c.getHoTen() + " " + c.getSoDienThoai() + " " + c.getEmail();
-                                std::transform(hay.begin(), hay.end(), hay.begin(), ::tolower);
-                                if (hay.find(q) == std::string::npos) continue;
-                            }
-                            filteredIndices.push_back(static_cast<int>(idx));
-                        }
-
-                        int rowsPerPage = 8;
-                        int startIdx = crmCurrentPage * rowsPerPage;
-                        int endIdx = std::min(startIdx + rowsPerPage, static_cast<int>(filteredIndices.size()));
-                        float rowStartY = 428.f + 44.f + 42.f;
-                        float rowH = 50.f;
-
-                        for (int i = startIdx; i < endIdx; ++i) {
-                            float ry = rowStartY + static_cast<float>(i - startIdx) * rowH;
-                            int custIdx = filteredIndices[i];
-                            Customer& targetCust = customerList[custIdx];
-
-                            // [+ Tích 100đ] button
-                            if (mousePos.x >= startX + 1230.f && mousePos.x <= startX + 1308.f &&
-                                mousePos.y >= ry + 12.f && mousePos.y <= ry + 38.f) {
-                                targetCust.tichDiem(100, "Tích điểm giao dịch tại quầy POS", "06/05/2026 19:15");
-                                targetCust.themChiTieu(200000);
-
-                                sqlite3* dbConn = nullptr;
-                                if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
-                                    std::string upSql = "UPDATE customers SET diemTichLuy='" + std::to_string(targetCust.getDiemTichLuy()) +
-                                                        "', hangThanhVien='" + targetCust.getHangThanhVien() +
-                                                        "', tongChiTieu='" + std::to_string(targetCust.getTongChiTieu()) +
-                                                        "' WHERE maKhachHang='" + targetCust.getMaKH() + "';";
-                                    sqlite3_exec(dbConn, upSql.c_str(), nullptr, nullptr, nullptr);
-
-                                    std::string gdId = "GD" + std::to_string(crmPointHistoryList.size() + 1);
-                                    std::string insSql = "INSERT INTO customer_points_history VALUES ('" + gdId + "', '" + targetCust.getMaKH() +
-                                                         "', 'TichDiem', '100', 'Tích điểm giao dịch tại quầy POS', '06/05/2026 19:15');";
-                                    sqlite3_exec(dbConn, insSql.c_str(), nullptr, nullptr, nullptr);
-                                    sqlite3_close(dbConn);
-                                }
-                                reloadCRMData();
-                                break;
-                            }
-                            // [- Đổi 100đ] button
-                            else if (mousePos.x >= startX + 1316.f && mousePos.x <= startX + 1394.f &&
-                                     mousePos.y >= ry + 12.f && mousePos.y <= ry + 38.f) {
-                                if (targetCust.doiDiem(100, "Đổi 100 điểm giảm giá vé & combo", "06/05/2026 19:15")) {
-                                    sqlite3* dbConn = nullptr;
-                                    if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
-                                        std::string upSql = "UPDATE customers SET diemTichLuy='" + std::to_string(targetCust.getDiemTichLuy()) +
-                                                            "', hangThanhVien='" + targetCust.getHangThanhVien() +
-                                                            "' WHERE maKhachHang='" + targetCust.getMaKH() + "';";
-                                        sqlite3_exec(dbConn, upSql.c_str(), nullptr, nullptr, nullptr);
-
-                                        std::string gdId = "GD" + std::to_string(crmPointHistoryList.size() + 1);
-                                        std::string insSql = "INSERT INTO customer_points_history VALUES ('" + gdId + "', '" + targetCust.getMaKH() +
-                                                             "', 'DoiDiem', '100', 'Đổi 100 điểm giảm giá vé & combo', '06/05/2026 19:15');";
-                                        sqlite3_exec(dbConn, insSql.c_str(), nullptr, nullptr, nullptr);
-                                        sqlite3_close(dbConn);
+                            std::vector<int> filteredHistIndices;
+                            for (size_t idx = 0; idx < crmPointHistoryList.size(); ++idx) {
+                                const auto& r = crmPointHistoryList[idx];
+                                if (filterIdx == 1 && r.loaiGiaoDich != "TichDiem") continue;
+                                if (filterIdx == 2 && r.loaiGiaoDich != "DoiDiem") continue;
+                                if ((fromKey > 0 || toKey > 0) && !r.thoiGian.empty()) {
+                                    std::string recDatePart = r.thoiGian;
+                                    size_t sp = recDatePart.find(' ');
+                                    if (sp != std::string::npos) recDatePart = recDatePart.substr(0, sp);
+                                    int rKey = DateFormat::dateKey(recDatePart);
+                                    if (rKey > 0) {
+                                        if (fromKey > 0 && rKey < fromKey) continue;
+                                        if (toKey > 0 && rKey > toKey) continue;
                                     }
-                                    reloadCRMData();
-                                } else if (confirmPopup) {
-                                    confirmPopup->show("KHÔNG ĐỦ ĐIỂM", "Hội viên " + targetCust.getHoTen() + " không đủ 100 điểm tích lũy để quy đổi!", ButtonStyle::Danger, "Đóng", "");
                                 }
-                                break;
+                                if (!q.empty()) {
+                                    std::string hay = r.maGiaoDich + " " + r.maKhachHang + " " + r.hoTen + " " + r.soDienThoai + " " + r.noiDung;
+                                    std::transform(hay.begin(), hay.end(), hay.begin(), ::tolower);
+                                    if (hay.find(q) == std::string::npos) continue;
+                                }
+                                filteredHistIndices.push_back(static_cast<int>(idx));
+                            }
+
+                            int clickedRow = static_cast<int>((mousePos.y - rowStartY) / rowH);
+                            int targetIdx = crmCurrentPage * rowsPerPage + clickedRow;
+                            if (clickedRow >= 0 && targetIdx >= 0 && targetIdx < static_cast<int>(filteredHistIndices.size())) {
+                                crmSelectedHistIdx = filteredHistIndices[targetIdx];
+                                crmShowDetailModal = true;
                             }
                         }
                     }
                 }
 
-                handleBtn(btnCrmSearch);
-                handleBtn(btnCrmExport);
+                if (crmSubTab == 1) handleBtn(btnCrmSearch);
                 handleBtn(btnCrmRefresh);
-                handleBtn(btnCrmAddModal);
+                if (currentUserRole == "Admin" && crmSubTab == 0) handleBtn(btnCrmAddModal);
                 handleBtn(btnCrmPrevPage);
                 handleBtn(btnCrmNextPage);
                 break;
+            }
 
             case ActiveTab::Reports: {
-                handleBtn(btnReportExport);
                 handleBtn(btnReportFilter);
                 handleBtn(btnTxFilterAll);
                 handleBtn(btnTxFilterTicket);
@@ -2144,29 +2566,63 @@ void CinemaUIApp::handleEvents() {
 
                 if (reportSearchInput) {
                     if (event.type == sf::Event::MouseButtonPressed) reportSearchInput->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                    else if (event.type == sf::Event::MouseMoved) reportSearchInput->handleMouseMove(mousePos);
+                    else if (event.type == sf::Event::MouseButtonReleased) reportSearchInput->handleMouseButtonReleased(event.mouseButton.button, mousePos);
                     else if (event.type == sf::Event::TextEntered) {
                         reportSearchInput->handleTextEntered(event.text.unicode);
-                        reportSearchQuery = reportSearchInput->getText();
-                        applyReportFilters();
+                        if (reportSearchInput->getText() != reportSearchQuery) {
+                            reportSearchQuery = reportSearchInput->getText();
+                            applyReportFilters();
+                        }
+                    } else if (event.type == sf::Event::KeyPressed) {
+                        reportSearchInput->handleKeyPressed(event.key);
+                        if (reportSearchInput->getText() != reportSearchQuery) {
+                            reportSearchQuery = reportSearchInput->getText();
+                            applyReportFilters();
+                        }
                     }
                 }
                 if (inputReportStartDate) {
+                    std::string beforeTxt = inputReportStartDate->getText();
                     if (event.type == sf::Event::MouseButtonPressed) inputReportStartDate->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                    else if (event.type == sf::Event::MouseMoved) inputReportStartDate->handleMouseMove(mousePos);
+                    else if (event.type == sf::Event::MouseButtonReleased) inputReportStartDate->handleMouseButtonReleased(event.mouseButton.button, mousePos);
                     else if (event.type == sf::Event::TextEntered) inputReportStartDate->handleTextEntered(event.text.unicode);
+                    else if (event.type == sf::Event::KeyPressed) inputReportStartDate->handleKeyPressed(event.key);
+                    if (inputReportStartDate->getText() != beforeTxt) {
+                        reportHasPendingFilterChanges = true;
+                        reportFilterNotice.clear();
+                    }
                 }
                 if (inputReportEndDate) {
+                    std::string beforeTxt = inputReportEndDate->getText();
                     if (event.type == sf::Event::MouseButtonPressed) inputReportEndDate->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                    else if (event.type == sf::Event::MouseMoved) inputReportEndDate->handleMouseMove(mousePos);
+                    else if (event.type == sf::Event::MouseButtonReleased) inputReportEndDate->handleMouseButtonReleased(event.mouseButton.button, mousePos);
                     else if (event.type == sf::Event::TextEntered) inputReportEndDate->handleTextEntered(event.text.unicode);
+                    else if (event.type == sf::Event::KeyPressed) inputReportEndDate->handleKeyPressed(event.key);
+                    if (inputReportEndDate->getText() != beforeTxt) {
+                        reportHasPendingFilterChanges = true;
+                        reportFilterNotice.clear();
+                    }
                 }
 
                 auto handleReportDropEvents = [&](std::unique_ptr<DropdownBox>& drop) {
                     if (!drop) return;
                     if (event.type == sf::Event::MouseMoved) drop->handleMouseMove(mousePos);
                     else if (event.type == sf::Event::MouseWheelScrolled) drop->handleMouseWheelScrolled(event.mouseWheelScroll.delta, mousePos);
-                    else if (event.type == sf::Event::MouseButtonPressed) drop->handleMouseButtonPressed(event.mouseButton.button, mousePos);
-                    else if (event.type == sf::Event::MouseButtonReleased) drop->handleMouseButtonReleased(event.mouseButton.button, mousePos);
+                    else if (event.type == sf::Event::MouseButtonPressed) {
+                        bool wasExp = drop->getExpanded();
+                        if (drop->handleMouseButtonPressed(event.mouseButton.button, mousePos) && !wasExp && drop->getExpanded()) {
+                            if (reportDateModeDropdown && reportDateModeDropdown.get() != drop.get()) reportDateModeDropdown->setExpanded(false);
+                            if (reportShiftDropdown && reportShiftDropdown.get() != drop.get()) reportShiftDropdown->setExpanded(false);
+                            if (reportCashierDropdown && reportCashierDropdown.get() != drop.get()) reportCashierDropdown->setExpanded(false);
+                            if (reportPaymentDropdown && reportPaymentDropdown.get() != drop.get()) reportPaymentDropdown->setExpanded(false);
+                        }
+                    } else if (event.type == sf::Event::MouseButtonReleased) drop->handleMouseButtonReleased(event.mouseButton.button, mousePos);
                 };
 
+                handleReportDropEvents(reportDateModeDropdown);
                 handleReportDropEvents(reportShiftDropdown);
                 handleReportDropEvents(reportCashierDropdown);
                 handleReportDropEvents(reportPaymentDropdown);
@@ -2178,7 +2634,6 @@ void CinemaUIApp::handleEvents() {
             }
 
             case ActiveTab::Rooms: {
-                handleBtn(btnRoomExportPDF);
                 handleBtn(btnRoomAddNew);
                 handleBtn(btnRoomCapMinus);
                 handleBtn(btnRoomCapPlus);
@@ -2292,15 +2747,7 @@ void CinemaUIApp::handleEvents() {
                 handleBtn(btnSeatSubTabTypes);
 
                 if (seatSubTab == 0) {
-                    handleBtn(btnSeatCopyLayout);
-                    handleBtn(btnSeatExportMap);
                     handleBtn(btnSeatAddRowQuick);
-                    handleBtn(btnSeatView3D);
-                    handleBtn(btnSeatView2D);
-                    handleBtn(btnSeatViewPOV);
-                    handleBtn(btnSeatZoomIn);
-                    handleBtn(btnSeatZoomOut);
-                    handleBtn(btnSeatZoomReset);
                     handleBtn(btnSeatListPrev);
                     handleBtn(btnSeatListNext);
 
@@ -2441,9 +2888,18 @@ void CinemaUIApp::handleEvents() {
                             const Seat& targetSeat = allSeats[actualSeatIdx];
                             std::string targetCode = targetSeat.getMaGhe();
 
-                            // Click Trash icon (colCenter5 + 4 .. colCenter5 + 30)
-                            if (mousePos.x >= colCenter5 + 4.f && mousePos.x <= colCenter5 + 30.f &&
-                                mousePos.y >= ry && mousePos.y <= ry + rH) {
+                            float btnSize = 26.f;
+                            float editBtnX = colCenter5 - 29.f;
+                            float delBtnX = colCenter5 + 3.f;
+                            float btnY = ry + (rH - btnSize) * 0.5f;
+
+                            bool clickedEditIcon = (mousePos.x >= editBtnX && mousePos.x <= editBtnX + btnSize &&
+                                                    mousePos.y >= btnY && mousePos.y <= btnY + btnSize);
+                            bool clickedDeleteIcon = (mousePos.x >= delBtnX && mousePos.x <= delBtnX + btnSize &&
+                                                      mousePos.y >= btnY && mousePos.y <= btnY + btnSize);
+
+                            // Click Trash icon
+                            if (clickedDeleteIcon) {
                                 if (isSeatBookedInRoom(seatSelectedRoomId, targetCode)) {
                                     if (confirmPopup) {
                                         confirmPopup->show("CẢNH BÁO NGHIỆP VỤ", "Ghế " + targetCode + " đã có vé bán trong suất chiếu sắp tới. Không thể xóa ghế này!", ButtonStyle::Danger, "Đóng", "");
@@ -2458,6 +2914,7 @@ void CinemaUIApp::handleEvents() {
                                         allSeats.erase(std::remove_if(allSeats.begin(), allSeats.end(), [&](const Seat& s) {
                                             return s.getMaPhong() == selRoom && s.getMaGhe() == tCode;
                                         }), allSeats.end());
+                                        seatSelectedCodes.erase(std::remove(seatSelectedCodes.begin(), seatSelectedCodes.end(), tCode), seatSelectedCodes.end());
                                         db.ghiDanhSachGhe(allSeats);
                                         refreshSeatsRoomDropdown();
                                         refreshShowtimesDropdowns();
@@ -2466,7 +2923,7 @@ void CinemaUIApp::handleEvents() {
                                 break;
                             }
 
-                            // Click Pencil icon or Row -> Load into Right Form & Select on Map
+                            // Click Pencil icon or Row -> Load into Right Form & Select on Map (or trigger Update if edited)
                             if (mousePos.x >= leftColX + 20.f && mousePos.x <= leftColX + leftColW - 20.f &&
                                 mousePos.y >= ry && mousePos.y <= ry + rH) {
                                 size_t aLen = 0;
@@ -2477,15 +2934,38 @@ void CinemaUIApp::handleEvents() {
                                 }
                                 if (aLen > 0 && aLen < targetCode.size()) {
                                     char rc = (pfx == "VIP") ? 'V' : ((pfx == "SW") ? 'S' : pfx[0]);
+                                    std::string rcStr(1, rc);
                                     std::string colPart = targetCode.substr(aLen);
-                                    if (inputSeatBatchRows) inputSeatBatchRows->setText(std::string(1, rc));
-                                    if (inputSeatBatchCols) inputSeatBatchCols->setText(colPart);
-                                    seatSelectedCodes = {targetCode};
 
-                                    for (size_t ti = 0; ti < seatTypeList.size(); ++ti) {
-                                        if (seatTypeList[ti].tenLoai == targetSeat.getLoaiGhe() && seatBatchTypeDropdown) {
-                                            seatBatchTypeDropdown->setSelectedIndex(static_cast<int>(ti));
-                                            break;
+                                    bool isThisSeatSelected = (seatSelectedCodes.size() == 1 && seatSelectedCodes[0] == targetCode);
+                                    bool hasFormChanges = false;
+                                    if (isThisSeatSelected) {
+                                        if (inputSeatBatchRows && inputSeatBatchRows->getText() != rcStr) hasFormChanges = true;
+                                        if (inputSeatBatchCols && inputSeatBatchCols->getText() != colPart) hasFormChanges = true;
+                                        if (seatBatchTypeDropdown) {
+                                            int selTypeIdx = seatBatchTypeDropdown->getSelectedIndex();
+                                            if (selTypeIdx >= 0 && selTypeIdx < static_cast<int>(seatTypeList.size()) &&
+                                                seatTypeList[selTypeIdx].tenLoai != targetSeat.getLoaiGhe()) {
+                                                hasFormChanges = true;
+                                            }
+                                        }
+                                    }
+
+                                    if (clickedEditIcon && isThisSeatSelected && hasFormChanges && btnSeatUpdateType) {
+                                        btnSeatUpdateType->triggerClick();
+                                    } else {
+                                        if (inputSeatBatchRows) inputSeatBatchRows->setText(rcStr);
+                                        if (inputSeatBatchCols) inputSeatBatchCols->setText(colPart);
+                                        seatSelectedCodes = {targetCode};
+
+                                        for (size_t ti = 0; ti < seatTypeList.size(); ++ti) {
+                                            if (seatTypeList[ti].tenLoai == targetSeat.getLoaiGhe() && seatBatchTypeDropdown) {
+                                                seatBatchTypeDropdown->setSelectedIndex(static_cast<int>(ti));
+                                                break;
+                                            }
+                                        }
+                                        if (clickedEditIcon && inputSeatBatchRows) {
+                                            inputSeatBatchRows->setFocused(true);
                                         }
                                     }
                                 }
@@ -2493,11 +2973,16 @@ void CinemaUIApp::handleEvents() {
                             }
                         }
 
-                        // 3. Click on Numbered Pagination Buttons (1, 2, 3) at y = 892..916
+                        // 3. Click on Numbered Pagination Buttons (1, 2, 3) at y = 890..916
                         int startPage = std::max(0, std::min(seatListPage - 1, totalPages - 3));
-                        for (int p = 0; p < 3 && (startPage + p) < totalPages; ++p) {
-                            float px = leftColX + leftColW - 118.f + p * 23.f;
-                            if (mousePos.x >= px && mousePos.x <= px + 20.f && mousePos.y >= 892.f && mousePos.y <= 916.f) {
+                        int visPages = std::min(3, totalPages);
+                        float pBtnSz = 26.f;
+                        float pGap = 6.f;
+                        float totalPgW = static_cast<float>(visPages + 2) * pBtnSz + static_cast<float>(visPages + 1) * pGap;
+                        float pgStartX = leftColX + leftColW - 20.f - totalPgW;
+                        for (int p = 0; p < visPages && (startPage + p) < totalPages; ++p) {
+                            float px = pgStartX + static_cast<float>(p + 1) * (pBtnSz + pGap);
+                            if (mousePos.x >= px && mousePos.x <= px + pBtnSz && mousePos.y >= 890.f && mousePos.y <= 916.f) {
                                 seatListPage = startPage + p;
                                 break;
                             }
@@ -2518,13 +3003,14 @@ void CinemaUIApp::handleEvents() {
                     }
                     if (filterDrpClicked) continue;
 
-                    handleBtn(btnSeatExportPricing);
                     handleBtn(btnSeatAddNewType);
                     handleBtn(btnSeatPriceHistory);
                     handleBtn(btnSeatTypeFilterAll);
                     handleBtn(btnSeatTypeFilterSingle);
                     handleBtn(btnSeatTypeFilterCouple);
                     handleBtn(btnSeatTypeFilterSpecial);
+                    handleBtn(btnSeatPriceMinus);
+                    handleBtn(btnSeatPricePlus);
                     handleBtn(btnSeatTypeAdd);
                     handleBtn(btnSeatTypeUpdate);
                     handleBtn(btnSeatTypeDelete);
@@ -2541,7 +3027,7 @@ void CinemaUIApp::handleEvents() {
                     if (inputSeatTypePrice) {
                         if (event.type == sf::Event::MouseButtonPressed) inputSeatTypePrice->handleMouseButtonPressed(event.mouseButton.button, mousePos);
                         else if (event.type == sf::Event::TextEntered) {
-                            if (event.text.unicode == 8 || (event.text.unicode >= '0' && event.text.unicode <= '9')) {
+                            if (event.text.unicode == 8 || event.text.unicode == '.' || (event.text.unicode >= '0' && event.text.unicode <= '9')) {
                                 inputSeatTypePrice->handleTextEntered(event.text.unicode);
                             }
                         }
@@ -2572,16 +3058,15 @@ void CinemaUIApp::handleEvents() {
                             visTypeIndices.push_back(static_cast<int>(i));
                         }
 
-                        float tblCardY = 228.f;
-                        float rowStartY = tblCardY + 88.f;
-                        float rowH = 66.f;
+                        float rowStartY = 328.f;
+                        float rowH = 64.f;
 
                         // Click row in Seat Types table
-                        for (size_t vi = 0; vi < visTypeIndices.size() && vi < 5; ++vi) {
+                        for (size_t vi = 0; vi < visTypeIndices.size() && vi < 7; ++vi) {
                             float ry = rowStartY + vi * rowH;
-                            if (mousePos.x >= leftColX + 16.f && mousePos.x <= leftColX + leftColW - 16.f && mousePos.y >= ry && mousePos.y <= ry + rowH) {
+                            if (mousePos.x >= leftColX + 20.f && mousePos.x <= leftColX + leftColW - 20.f && mousePos.y >= ry && mousePos.y <= ry + rowH - 4.f) {
                                 int actualIdx = visTypeIndices[vi];
-                                if (mousePos.x >= leftColX + 775.f && mousePos.x <= leftColX + 860.f) {
+                                if (mousePos.x >= leftColX + 740.f && mousePos.x <= leftColX + 840.f) {
                                     seatTypeList[actualIdx].kichHoatBan = !seatTypeList[actualIdx].kichHoatBan;
                                 }
                                 syncSeatTypeSelectionToForm(actualIdx);
@@ -2589,31 +3074,18 @@ void CinemaUIApp::handleEvents() {
                             }
                         }
 
-                        // Click Price Up/Down Stepper inside inputSeatTypePrice (y = 414.f, h = 40.f)
-                        float prBoxRight = rightColX + rightColW - 24.f;
-                        if (mousePos.x >= prBoxRight - 28.f && mousePos.x <= prBoxRight - 4.f &&
-                            mousePos.y >= 414.f && mousePos.y <= 454.f && inputSeatTypePrice) {
-                            double curP = 100000.0;
-                            try { curP = std::stod(inputSeatTypePrice->getText()); } catch (...) { curP = 100000.0; }
-                            if (mousePos.y < 434.f) curP += 10000.0;
-                            else curP = std::max(10000.0, curP - 10000.0);
-                            char pBuf[32];
-                            snprintf(pBuf, sizeof(pBuf), "%.0f", curP);
-                            inputSeatTypePrice->setText(pBuf);
-                        }
-
-                        // Click Circular Color Swatches (Right Form: y = 486.f, diameter = 32.f)
-                        float swatchY = 486.f;
+                        // Click Circular Color Swatches (Right Form: y = 458.f, diameter = 30.f)
+                        float swatchY = 458.f;
                         for (int s = 0; s < 5; ++s) {
                             float sx = rightColX + 28.f + s * 64.f;
-                            if (mousePos.x >= sx - 4.f && mousePos.x <= sx + 36.f && mousePos.y >= swatchY - 4.f && mousePos.y <= swatchY + 36.f) {
+                            if (mousePos.x >= sx - 4.f && mousePos.x <= sx + 34.f && mousePos.y >= swatchY - 4.f && mousePos.y <= swatchY + 34.f) {
                                 seatTypeColorIdx = s;
                                 break;
                             }
                         }
 
-                        // Click Toggle Surcharge / Active Switch (swBoxY = 626.f, h = 46.f)
-                        float swBoxY = 626.f;
+                        // Click Toggle Surcharge / Active Switch (swBoxY = 506.f, h = 46.f)
+                        float swBoxY = 506.f;
                         if (mousePos.x >= rightColX + 24.f && mousePos.x <= rightColX + rightColW - 24.f &&
                             mousePos.y >= swBoxY && mousePos.y <= swBoxY + 46.f) {
                             seatTypeSaleActive = !seatTypeSaleActive;
@@ -2800,7 +3272,7 @@ void CinemaUIApp::handleEvents() {
                         float btnSz = 28.f;
                         float btnGap = 6.f;
                         float totalPagingW = (totalPages + 2) * btnSz + (totalPages + 1) * btnGap;
-                        float pgX = leftColX + (leftColW - totalPagingW) / 2.f;
+                        float pgX = leftColX + leftColW - 20.f - totalPagingW;
 
                         // Click Prev '<'
                         if (mousePos.x >= pgX && mousePos.x <= pgX + btnSz && mousePos.y >= footY && mousePos.y <= footY + btnSz) {
@@ -2838,8 +3310,8 @@ void CinemaUIApp::handleEvents() {
                         }
 
                         // Timeline click detection across all 8 rooms
-                        float tlStartX = leftColX + 116.f;
-                        float tlW = 744.f;
+                        float tlStartX = leftColX + 168.f;
+                        float tlW = 692.f;
                         float startLaneY = ST_CARD_Y + 76.f;
                         float laneH = 54.f;
                         float laneGap = 6.f;
@@ -2943,7 +3415,7 @@ void CinemaUIApp::handleEvents() {
                         float btnSz = 28.f;
                         float btnGap = 6.f;
                         float totalPagingW = (totalPages + 2) * btnSz + (totalPages + 1) * btnGap;
-                        float pgX = leftColX + (leftColW - totalPagingW) / 2.f;
+                        float pgX = leftColX + leftColW - 20.f - totalPagingW;
 
                         // Click Prev '<'
                         if (mousePos.x >= pgX && mousePos.x <= pgX + btnSz && mousePos.y >= footY && mousePos.y <= footY + btnSz) {
@@ -3133,32 +3605,57 @@ void CinemaUIApp::handleEvents() {
 
             case ActiveTab::ShiftReport:
                 if ((currentUserRole == "Admin" || currentUserRole == "Khách") && !adminShowHistorySubView) {
-                    if (adminNextCashierDropdown) {
-                        if (event.type == sf::Event::MouseMoved) adminNextCashierDropdown->handleMouseMove(mousePos);
-                        else if (event.type == sf::Event::MouseButtonPressed) adminNextCashierDropdown->handleMouseButtonPressed(event.mouseButton.button, mousePos);
-                        else if (event.type == sf::Event::MouseButtonReleased) adminNextCashierDropdown->handleMouseButtonReleased(event.mouseButton.button, mousePos);
-                        else if (event.type == sf::Event::MouseWheelScrolled) adminNextCashierDropdown->handleMouseWheelScrolled(event.mouseWheelScroll.delta, mousePos);
-                    }
-                    if (inputAdminManagerPin) {
-                        if (event.type == sf::Event::MouseButtonPressed) inputAdminManagerPin->handleMouseButtonPressed(event.mouseButton.button, mousePos);
-                        else if (event.type == sf::Event::TextEntered) inputAdminManagerPin->handleTextEntered(event.text.unicode);
+                    if (adminShiftPickerOpen) {
+                        handleAdminShiftPickerEvent(event, mousePos);
+                        break;
                     }
                     handleBtn(btnAdminShiftRefresh);
                     handleBtn(btnAdminShiftExit);
                     handleBtn(btnAdminShiftHistory);
-                    handleBtn(btnAdminCashierHandover);
-                    handleBtn(btnAdminManagerApprove);
-                    handleBtn(btnAdminManagerReject);
+                    if (adminSelectedShiftId.empty() || adminSelectedShiftIdx < 0) {
+                        handleBtn(btnAdminOpenShiftPicker);
+                    } else {
+                        if (adminNextCashierDropdown) {
+                            if (event.type == sf::Event::MouseMoved) adminNextCashierDropdown->handleMouseMove(mousePos);
+                            else if (event.type == sf::Event::MouseButtonPressed) adminNextCashierDropdown->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                            else if (event.type == sf::Event::MouseButtonReleased) adminNextCashierDropdown->handleMouseButtonReleased(event.mouseButton.button, mousePos);
+                            else if (event.type == sf::Event::MouseWheelScrolled) adminNextCashierDropdown->handleMouseWheelScrolled(event.mouseWheelScroll.delta, mousePos);
+                        }
+                        if (inputAdminManagerPin) {
+                            if (event.type == sf::Event::MouseButtonPressed) inputAdminManagerPin->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                            else if (event.type == sf::Event::TextEntered) inputAdminManagerPin->handleTextEntered(event.text.unicode);
+                            else if (event.type == sf::Event::KeyPressed) inputAdminManagerPin->handleKeyPressed(event.key);
+                        }
+                        handleBtn(btnAdminCashierHandover);
+                        handleBtn(btnAdminManagerApprove);
+                        handleBtn(btnAdminManagerReject);
+                    }
                 } else {
                     if (currentUserRole == "Staff") {
-                        if (inputShiftActualCash) {
-                            if (event.type == sf::Event::MouseButtonPressed) inputShiftActualCash->handleMouseButtonPressed(event.mouseButton.button, mousePos);
-                            else if (event.type == sf::Event::TextEntered) inputShiftActualCash->handleTextEntered(event.text.unicode);
+                        if (currentShiftId.empty() || shiftIsClosed) {
+                            handleBtn(btnShiftOpenShift);
+                        } else {
+                            if (inputShiftActualCash) {
+                                if (event.type == sf::Event::MouseButtonPressed) inputShiftActualCash->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                                else if (event.type == sf::Event::TextEntered) inputShiftActualCash->handleTextEntered(event.text.unicode);
+                                else if (event.type == sf::Event::KeyPressed) inputShiftActualCash->handleKeyPressed(event.key);
+                            }
+                            handleBtn(btnShiftCalculate);
+                            handleBtn(btnShiftCloseShift);
                         }
-                        handleBtn(btnShiftCalculate);
-                        handleBtn(btnShiftCloseShift);
+                    } else {
+                        handleBtn(btnShiftExportReport);
                     }
-                    handleBtn(btnShiftExportReport);
+                    if (event.type == sf::Event::MouseWheelScrolled) {
+                        sf::Vector2f vSz = window.getView().getSize();
+                        float contentW = std::max(800.f, std::max(1100.f, vSz.x) - (sidebarWidth + 20.f) - 20.f);
+                        float leftCardW = std::min(436.f, std::round(contentW * 0.31f));
+                        float rightPanelX = sidebarWidth + 20.f + leftCardW + 16.f;
+                        if (mousePos.x >= rightPanelX && mousePos.y >= 248.f) {
+                            shiftHistScrollX -= event.mouseWheelScroll.delta * 42.f;
+                            if (shiftHistScrollX < 0.f) shiftHistScrollX = 0.f;
+                        }
+                    }
                     handleBtn(btnShiftRefresh);
                     handleBtn(btnShiftPrevPage);
                     handleBtn(btnShiftNextPage);
@@ -3218,8 +3715,8 @@ void CinemaUIApp::handleEvents() {
                 if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
                     float leftColX = sidebarWidth + 24.f;
                     float leftColW = 860.f;
-                    float rowStartY = 334.f;
-                    float rowH = 104.f;
+                    float rowStartY = 312.f;
+                    float rowH = 100.f;
 
                     std::vector<int> filteredIndices = getFilteredPromoIndices();
                     int totalFiltered = static_cast<int>(filteredIndices.size());
@@ -3237,9 +3734,9 @@ void CinemaUIApp::handleEvents() {
                         int actualIdx = filteredIndices[startIdx + r];
                         float ry = rowStartY + r * rowH;
 
-                        // Check click on MÃ CODE pill (x around leftColX + 310..450, y around ry + 34..70)
-                        if (mousePos.x >= leftColX + 310.f && mousePos.x <= leftColX + 450.f &&
-                            mousePos.y >= ry + 34.f && mousePos.y <= ry + 70.f) {
+                        // Check click on MÃ CODE pill (x around leftColX + 318..466, y around ry + 32..68)
+                        if (mousePos.x >= leftColX + 318.f && mousePos.x <= leftColX + 466.f &&
+                            mousePos.y >= ry + 32.f && mousePos.y <= ry + 68.f) {
                             syncPromoSelectionToForm(actualIdx);
                             std::string cStr = promoList[actualIdx].getMaCode();
                             sf::Clipboard::setString(toSfString(cStr));
@@ -3258,7 +3755,7 @@ void CinemaUIApp::handleEvents() {
                     }
 
                     // 2. Pagination buttons click detection
-                    float footY = 868.f;
+                    float footY = 824.f;
                     float btnSz = 28.f;
                     float btnGap = 6.f;
                     float totalPagingW = (totalPages + 2) * btnSz + (totalPages + 1) * btnGap;
@@ -3334,8 +3831,8 @@ void CinemaUIApp::handleEvents() {
                 if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
                     float leftColX = sidebarWidth + 24.f;
                     float leftColW = 910.f;
-                    float rowStartY = 378.f;
-                    float rowH = 74.f;
+                    float rowStartY = 338.f;
+                    float rowH = 102.f;
 
                     std::vector<int> filteredIndices = getFilteredStaffIndices();
                     int totalFiltered = static_cast<int>(filteredIndices.size());
@@ -3375,31 +3872,25 @@ void CinemaUIApp::handleEvents() {
                         }
                     }
 
-                    // Numbered Pagination clicks at footY = 868.f
+                    // Numbered Pagination clicks at footY = 868.f (synced with renderStaffView)
                     float footY = 868.f;
                     float btnSz = 28.f;
                     float btnGap = 6.f;
-                    float totalPagingW = (totalPages + 2) * btnSz + (totalPages + 1) * btnGap;
+                    int visiblePages = std::max(1, std::min(totalPages, 5));
+                    int startP = std::max(0, staffCurrentPage - 2);
+                    int endP = std::min(totalPages, startP + visiblePages);
+                    if (endP - startP < visiblePages) startP = std::max(0, endP - visiblePages);
+                    int drawnPages = std::max(1, endP - startP);
+                    float totalPagingW = static_cast<float>(drawnPages + 2) * btnSz + static_cast<float>(drawnPages + 1) * btnGap;
                     float pgStartX = leftColX + leftColW - 18.f - totalPagingW;
 
-                    // Prev '<'
-                    if (mousePos.x >= pgStartX && mousePos.x <= pgStartX + btnSz &&
-                        mousePos.y >= footY && mousePos.y <= footY + btnSz) {
-                        if (staffCurrentPage > 0) staffCurrentPage--;
-                    }
-                    // Page numbers
-                    for (int p = 0; p < totalPages; ++p) {
-                        float px = pgStartX + (p + 1) * (btnSz + btnGap);
+                    // Page numbers (Prev/Next handled by btnStaffPrevPage/btnStaffNextPage)
+                    for (int p = startP; p < endP; ++p) {
+                        float px = pgStartX + static_cast<float>(p - startP + 1) * (btnSz + btnGap);
                         if (mousePos.x >= px && mousePos.x <= px + btnSz &&
                             mousePos.y >= footY && mousePos.y <= footY + btnSz) {
                             staffCurrentPage = p;
                         }
-                    }
-                    // Next '>'
-                    float nextX = pgStartX + (totalPages + 1) * (btnSz + btnGap);
-                    if (mousePos.x >= nextX && mousePos.x <= nextX + btnSz &&
-                        mousePos.y >= footY && mousePos.y <= footY + btnSz) {
-                        if (staffCurrentPage < totalPages - 1) staffCurrentPage++;
                     }
 
                     // Checkbox "Đã nghỉ làm" in Right Form at rightColX = 1200, y = 664
@@ -3462,8 +3953,8 @@ void CinemaUIApp::handleEvents() {
                 if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
                     float leftColX = sidebarWidth + 24.f;
                     float leftColW = 910.f;
-                    float rowStartY = 378.f;
-                    float rowH = 74.f;
+                    float rowStartY = 338.f;
+                    float rowH = 102.f;
 
                     std::vector<int> filteredIndices = getFilteredAccountIndices();
                     int totalFiltered = static_cast<int>(filteredIndices.size());
@@ -3481,18 +3972,74 @@ void CinemaUIApp::handleEvents() {
                         int actualIdx = filteredIndices[startIdx + r];
                         float ry = rowStartY + r * rowH;
 
-                        // Click on Edit/Pencil icon (aColX = leftColX + 834.f, ry + 22.f, 28x28)
-                        if (mousePos.x >= leftColX + 830.f && mousePos.x <= leftColX + 865.f &&
-                            mousePos.y >= ry + 18.f && mousePos.y <= ry + 56.f) {
-                            syncAccountSelectionToForm(actualIdx);
+                        float editBtnX = leftColX + 838.f - 29.f;
+                        float delBtnX  = leftColX + 838.f + 3.f;
+                        float btnSz    = 26.f;
+                        float btnY     = ry + rowH * 0.5f - 13.f;
+
+                        // Click on Edit/Pencil icon (Load to form & focus, or trigger Save if already selected & edited)
+                        if (mousePos.x >= editBtnX && mousePos.x <= editBtnX + btnSz &&
+                            mousePos.y >= btnY && mousePos.y <= btnY + btnSz) {
+                            const auto& st = staffUserList[actualIdx];
+                            bool hasFormChanges = false;
+                            if (selectedAccountRowIdx == actualIdx) {
+                                std::string curPwd = st.matKhau.empty() ? "123456" : st.matKhau;
+                                std::string formRole = (accountRoleDropdown && accountRoleDropdown->getSelectedIndex() == 0) ? "Admin" : "Staff";
+                                if (inputAccountFullName && inputAccountFullName->getText() != st.hoTen) hasFormChanges = true;
+                                if (inputAccountUsername && inputAccountUsername->getText() != st.taiKhoan) hasFormChanges = true;
+                                if (inputAccountPassword && inputAccountPassword->getText() != curPwd) hasFormChanges = true;
+                                if (accountRoleDropdown && formRole != st.vaiTro) hasFormChanges = true;
+                            }
+                            if (selectedAccountRowIdx == actualIdx && hasFormChanges && btnAccountSave) {
+                                btnAccountSave->triggerClick();
+                            } else {
+                                syncAccountSelectionToForm(actualIdx);
+                                if (inputAccountFullName) inputAccountFullName->setFocused(true);
+                            }
                             break;
                         }
 
-                        // Click on Status Pill (leftColX + 680.f .. leftColX + 790.f, ry + 18.f .. ry + 56.f) -> toggle lock
-                        if (mousePos.x >= leftColX + 680.f && mousePos.x <= leftColX + 790.f &&
-                            mousePos.y >= ry + 18.f && mousePos.y <= ry + 56.f) {
+                        // Click on Trash/Delete icon (Toggle Lock / Confirm Lock)
+                        if (mousePos.x >= delBtnX && mousePos.x <= delBtnX + btnSz &&
+                            mousePos.y >= btnY && mousePos.y <= btnY + btnSz) {
+                            auto& st = staffUserList[actualIdx];
+                            bool isCurrentlyLocked = (st.trangThaiTaiKhoan == "BiKhoa" || st.trangThaiTaiKhoan == "Bị khóa" || st.trangThaiTaiKhoan == "Khoa");
+                            if (!isCurrentlyLocked && (st.maNguoiDung == currentUserId || st.taiKhoan == currentUserName)) {
+                                if (confirmPopup) confirmPopup->show("KHÔNG THỂ KHÓA", "Không thể khóa tài khoản đang đăng nhập trong phiên làm việc hiện tại!", ButtonStyle::Danger, "Đóng", "");
+                            } else if (!isCurrentlyLocked && st.vaiTro == "Admin") {
+                                int activeAdminCount = 0;
+                                for (const auto& u : staffUserList) {
+                                    if (u.vaiTro == "Admin" && u.trangThaiTaiKhoan != "BiKhoa" && u.trangThaiTaiKhoan != "Bị khóa" && u.trangThaiTaiKhoan != "Khoa") activeAdminCount++;
+                                }
+                                if (activeAdminCount <= 1) {
+                                    if (confirmPopup) confirmPopup->show("KHÔNG THỂ KHÓA", "Không thể khóa Admin này vì hệ thống bắt buộc phải có ít nhất một Quản trị viên đang hoạt động!", ButtonStyle::Danger, "Đóng", "");
+                                } else {
+                                    confirmPopup->show("XÁC NHẬN KHÓA TÀI KHOẢN", "Bạn có chắc chắn muốn khóa tài khoản [" + st.taiKhoan + "] của " + st.hoTen + "?", ButtonStyle::Danger, "Khóa tài khoản", "Hủy");
+                                    confirmPopup->setOnConfirm([this, actualIdx]() {
+                                        staffUserList[actualIdx].trangThaiTaiKhoan = "BiKhoa";
+                                        saveStaffUsersToDatabase();
+                                        ActivityLog::ghiNhan(currentUserId, currentUserRole, "KHOA_ACC", "KHÓA tài khoản: " + staffUserList[actualIdx].taiKhoan);
+                                        syncAccountSelectionToForm(actualIdx);
+                                    });
+                                }
+                            } else {
+                                std::string act = isCurrentlyLocked ? "Mở khóa" : "Khóa";
+                                confirmPopup->show("XÁC NHẬN " + act + " TÀI KHOẢN", "Bạn có chắc chắn muốn " + act + " tài khoản [" + st.taiKhoan + "] của " + st.hoTen + "?", ButtonStyle::Danger, act, "Hủy");
+                                confirmPopup->setOnConfirm([this, actualIdx, isCurrentlyLocked]() {
+                                    staffUserList[actualIdx].trangThaiTaiKhoan = isCurrentlyLocked ? "HoatDong" : "BiKhoa";
+                                    saveStaffUsersToDatabase();
+                                    ActivityLog::ghiNhan(currentUserId, currentUserRole, isCurrentlyLocked ? "MO_KHOA_ACC" : "KHOA_ACC", (isCurrentlyLocked ? std::string("MỞ KHÓA") : std::string("KHÓA")) + " tài khoản: " + staffUserList[actualIdx].taiKhoan);
+                                    syncAccountSelectionToForm(actualIdx);
+                                });
+                            }
+                            break;
+                        }
+
+                        // Click on Status Pill -> toggle lock (centered at leftColX + 682, w = 114, h = 30)
+                        if (mousePos.x >= leftColX + 625.f && mousePos.x <= leftColX + 739.f &&
+                            mousePos.y >= ry + rowH * 0.5f - 15.f && mousePos.y <= ry + rowH * 0.5f + 15.f) {
                             std::string curSt = staffUserList[actualIdx].trangThaiTaiKhoan;
-                            staffUserList[actualIdx].trangThaiTaiKhoan = (curSt == "KichHoat") ? "BiKhoa" : "KichHoat";
+                            staffUserList[actualIdx].trangThaiTaiKhoan = (curSt == "KichHoat" || curSt == "HoatDong") ? "BiKhoa" : "HoatDong";
                             saveStaffUsersToDatabase();
                             syncAccountSelectionToForm(actualIdx);
                             break;
@@ -3506,31 +4053,19 @@ void CinemaUIApp::handleEvents() {
                         }
                     }
 
-                    // Numbered Pagination clicks at footY = 868.f
-                    float footY = 868.f;
-                    float btnSz = 28.f;
+                    // Numbered Pagination clicks at footY = 867.f (< and > are handled by btnAccountPrevPage/NextPage)
+                    float footY = 867.f;
+                    float btnSz = 30.f;
                     float btnGap = 6.f;
-                    float totalPagingW = (totalPages + 2) * btnSz + (totalPages + 1) * btnGap;
+                    float totalPagingW = static_cast<float>(totalPages + 2) * btnSz + static_cast<float>(totalPages + 1) * btnGap;
                     float pgStartX = leftColX + leftColW - 18.f - totalPagingW;
 
-                    // Prev '<'
-                    if (mousePos.x >= pgStartX && mousePos.x <= pgStartX + btnSz &&
-                        mousePos.y >= footY && mousePos.y <= footY + btnSz) {
-                        if (accountCurrentPage > 0) accountCurrentPage--;
-                    }
-                    // Page numbers
                     for (int p = 0; p < totalPages; ++p) {
-                        float px = pgStartX + (p + 1) * (btnSz + btnGap);
+                        float px = pgStartX + static_cast<float>(p + 1) * (btnSz + btnGap);
                         if (mousePos.x >= px && mousePos.x <= px + btnSz &&
                             mousePos.y >= footY && mousePos.y <= footY + btnSz) {
                             accountCurrentPage = p;
                         }
-                    }
-                    // Next '>'
-                    float nextX = pgStartX + (totalPages + 1) * (btnSz + btnGap);
-                    if (mousePos.x >= nextX && mousePos.x <= nextX + btnSz &&
-                        mousePos.y >= footY && mousePos.y <= footY + btnSz) {
-                        if (accountCurrentPage < totalPages - 1) accountCurrentPage++;
                     }
 
                     // Right Form interactions
@@ -3553,103 +4088,64 @@ void CinemaUIApp::handleEvents() {
                 break;
             }
 
-            case ActiveTab::SystemLogs:
-                handleBtn(btnRefreshLogs);
-                handleBtn(btnExportLogs);
-                handleBtn(btnAuditFilterAll);
-                handleBtn(btnAuditFilterInsert);
-                handleBtn(btnAuditFilterUpdate);
-                handleBtn(btnAuditFilterDelete);
+            case ActiveTab::SystemLogs: {
+                handleBtn(btnAuditClearFilter);
+                handleBtn(btnAuditApplyFilter);
 
                 if (auditSearchInput) {
+                    std::string beforeTxt = auditSearchInput->getText();
                     if (event.type == sf::Event::MouseButtonPressed) {
                         auditSearchInput->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+                    } else if (event.type == sf::Event::MouseMoved) {
+                        auditSearchInput->handleMouseMove(mousePos);
+                    } else if (event.type == sf::Event::MouseButtonReleased) {
+                        auditSearchInput->handleMouseButtonReleased(event.mouseButton.button, mousePos);
                     } else if (event.type == sf::Event::TextEntered) {
                         auditSearchInput->handleTextEntered(event.text.unicode);
-                        auditCurrentPage = 0;
+                    } else if (event.type == sf::Event::KeyPressed) {
+                        auditSearchInput->handleKeyPressed(event.key);
+                    }
+                    if (auditSearchInput->getText() != beforeTxt) {
+                        syncAuditPendingFilterFlag();
                     }
                 }
 
-                if (auditDateDropdown) {
+                auto handleLogDropdown = [&](std::unique_ptr<DropdownBox>& drp) -> bool {
+                    if (!drp) return false;
                     if (event.type == sf::Event::MouseButtonPressed) {
-                        bool wasExp = auditDateDropdown->getExpanded();
-                        auditDateDropdown->handleMouseButtonPressed(event.mouseButton.button, mousePos);
-                        if (!wasExp && auditDateDropdown->getExpanded() && auditTableDropdown) {
-                            auditTableDropdown->setExpanded(false);
-                        }
-                    } else if (event.type == sf::Event::MouseMoved) {
-                        auditDateDropdown->handleMouseMove(mousePos);
-                    } else if (event.type == sf::Event::MouseWheelScrolled) {
-                        auditDateDropdown->handleMouseWheelScrolled(event.mouseWheelScroll.delta, mousePos);
-                    }
-                }
-
-                if (auditTableDropdown) {
-                    if (event.type == sf::Event::MouseButtonPressed) {
-                        bool wasExp = auditTableDropdown->getExpanded();
-                        auditTableDropdown->handleMouseButtonPressed(event.mouseButton.button, mousePos);
-                        if (!wasExp && auditTableDropdown->getExpanded() && auditDateDropdown) {
-                            auditDateDropdown->setExpanded(false);
-                        }
-                    } else if (event.type == sf::Event::MouseMoved) {
-                        auditTableDropdown->handleMouseMove(mousePos);
-                    } else if (event.type == sf::Event::MouseWheelScrolled) {
-                        auditTableDropdown->handleMouseWheelScrolled(event.mouseWheelScroll.delta, mousePos);
-                    }
-                }
-
-                if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
-                    float leftColX = sidebarWidth + 24.f;
-                    float cardW = 1420.f;
-                    float tableY = 262.f;
-                    float tableH = 652.f;
-                    float footRowY = tableY + tableH - 42.f;
-                    float pgBtnSz = 28.f;
-                    float pgGap = 6.f;
-
-                    std::string q = auditSearchInput ? auditSearchInput->getText() : "";
-                    std::string qNorm = removeVietnameseDiacritics(q);
-                    std::transform(qNorm.begin(), qNorm.end(), qNorm.begin(), ::tolower);
-                    int filteredCount = 0;
-                    for (const auto& r : auditRecords) {
-                        if (auditFilterType == 1 && r.actionType != 1) continue;
-                        if (auditFilterType == 2 && r.actionType != 2) continue;
-                        if (auditFilterType == 3 && r.actionType != 3) continue;
-                        if (!auditDateFilterVal.empty() && r.thoiGian.rfind(auditDateFilterVal, 0) != 0) continue;
-                        if (!auditTableFilterVal.empty() && r.tableName != auditTableFilterVal) continue;
-                        if (!qNorm.empty()) {
-                            std::string hay = r.thoiGian + " " + r.maNguoiDung + " " + r.hoTen + " " + r.vaiTro + " " +
-                                              r.tableName + " " + r.fieldChanged + " " + r.oldData + " " + r.newData + " " + r.chiTiet;
-                            std::string hayNorm = removeVietnameseDiacritics(hay);
-                            std::transform(hayNorm.begin(), hayNorm.end(), hayNorm.begin(), ::tolower);
-                            if (hayNorm.find(qNorm) == std::string::npos) continue;
-                        }
-                        filteredCount++;
-                    }
-                    int totalPages = std::max(1, (filteredCount + 11) / 12);
-                    float totalPgW = (std::min(5, totalPages) + 2) * (pgBtnSz + pgGap);
-                    float pgStartX = leftColX + cardW - 24.f - totalPgW;
-
-                    if (mousePos.y >= footRowY && mousePos.y <= footRowY + pgBtnSz) {
-                        if (mousePos.x >= pgStartX && mousePos.x <= pgStartX + pgBtnSz) {
-                            if (auditCurrentPage > 0) auditCurrentPage--;
-                        }
-                        int startP = std::max(0, auditCurrentPage - 2);
-                        int endP = std::min(totalPages, startP + 5);
-                        if (endP - startP < 5) startP = std::max(0, endP - 5);
-                        for (int p = startP; p < endP; ++p) {
-                            float bx = pgStartX + (p - startP + 1) * (pgBtnSz + pgGap);
-                            if (mousePos.x >= bx && mousePos.x <= bx + pgBtnSz) {
-                                auditCurrentPage = p;
+                        bool wasExp = drp->getExpanded();
+                        if (drp->handleMouseButtonPressed(event.mouseButton.button, mousePos)) {
+                            if (!wasExp && drp->getExpanded()) {
+                                if (auditRoleDropdown && auditRoleDropdown.get() != drp.get()) auditRoleDropdown->setExpanded(false);
+                                if (auditActionDropdown && auditActionDropdown.get() != drp.get()) auditActionDropdown->setExpanded(false);
+                                if (auditUserDropdown && auditUserDropdown.get() != drp.get()) auditUserDropdown->setExpanded(false);
+                                if (auditPageSizeDropdown && auditPageSizeDropdown.get() != drp.get()) auditPageSizeDropdown->setExpanded(false);
                             }
+                            return true;
                         }
-                        float nextBx = pgStartX + (endP - startP + 1) * (pgBtnSz + pgGap);
-                        if (mousePos.x >= nextBx && mousePos.x <= nextBx + pgBtnSz) {
-                            if (auditCurrentPage < totalPages - 1) auditCurrentPage++;
-                        }
+                    } else if (event.type == sf::Event::MouseMoved) {
+                        drp->handleMouseMove(mousePos);
+                    } else if (event.type == sf::Event::MouseWheelScrolled) {
+                        drp->handleMouseWheelScrolled(event.mouseWheelScroll.delta, mousePos);
+                    } else if (event.type == sf::Event::MouseButtonReleased) {
+                        drp->handleMouseButtonReleased(event.mouseButton.button, mousePos);
                     }
+                    return false;
+                };
+
+                bool drpConsumed = false;
+                if (!drpConsumed) drpConsumed = handleLogDropdown(auditUserDropdown);
+                if (!drpConsumed) drpConsumed = handleLogDropdown(auditRoleDropdown);
+                if (!drpConsumed) drpConsumed = handleLogDropdown(auditActionDropdown);
+                if (!drpConsumed) drpConsumed = handleLogDropdown(auditPageSizeDropdown);
+
+                if (event.type == sf::Event::MouseMoved) {
+                    handleLogsMouseMove(mousePos);
+                } else if (!drpConsumed && event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+                    handleLogsClick(mousePos);
                 }
                 break;
+            }
 
             default:
                 break;
@@ -3671,10 +4167,29 @@ void CinemaUIApp::update(float dt) {
         if (inputPosMemberPhone) inputPosMemberPhone->update(dt);
         if (inputPosVoucher) inputPosVoucher->update(dt);
         if (inputPosCashGiven) inputPosCashGiven->update(dt);
+        if (posQuickRegModalOpen) {
+            if (inputPosQuickRegPhone) inputPosQuickRegPhone->update(dt);
+            if (inputPosQuickRegName) inputPosQuickRegName->update(dt);
+            if (inputPosQuickRegEmail) inputPosQuickRegEmail->update(dt);
+        }
     }
     if (currentTab == ActiveTab::CRM) {
         if (crmSearchInput) crmSearchInput->update(dt);
-        if (crmDateRangeInput) crmDateRangeInput->update(dt);
+        if (crmSubTab == 1) {
+            if (crmFromDateInput) crmFromDateInput->update(dt);
+            if (crmToDateInput) crmToDateInput->update(dt);
+        } else if (crmCustSearchPending) {
+            crmCustSearchDebounceTimer -= dt;
+            if (crmCustSearchDebounceTimer <= 0.f) {
+                crmCustSearchPending = false;
+                crmCustSearchDebounceTimer = 0.f;
+                std::string curQ = crmSearchInput ? crmSearchInput->getText() : "";
+                if (curQ != crmCustAppliedQuery) {
+                    crmCustAppliedQuery = curQ;
+                    crmCurrentPage = 0;
+                }
+            }
+        }
         if (inputCrmName) inputCrmName->update(dt);
         if (inputCrmPhone) inputCrmPhone->update(dt);
         if (inputCrmEmail) inputCrmEmail->update(dt);
@@ -3871,15 +4386,18 @@ void CinemaUIApp::render() {
         }
     }
     if (currentTab == ActiveTab::SystemLogs) {
-        if (auditDateDropdown) auditDateDropdown->drawPopup(window);
-        if (auditTableDropdown) auditTableDropdown->drawPopup(window);
+        if (auditRoleDropdown) auditRoleDropdown->drawPopup(window);
+        if (auditActionDropdown) auditActionDropdown->drawPopup(window);
+        if (auditUserDropdown) auditUserDropdown->drawPopup(window);
+        if (auditPageSizeDropdown) auditPageSizeDropdown->drawPopup(window);
     }
     if (currentTab == ActiveTab::Reports) {
+        if (reportDateModeDropdown) reportDateModeDropdown->drawPopup(window);
         if (reportShiftDropdown) reportShiftDropdown->drawPopup(window);
         if (reportCashierDropdown) reportCashierDropdown->drawPopup(window);
         if (reportPaymentDropdown) reportPaymentDropdown->drawPopup(window);
     }
-    if (currentTab == ActiveTab::ShiftReport && (currentUserRole == "Admin" || currentUserRole == "Khách") && !adminShowHistorySubView) {
+    if (currentTab == ActiveTab::ShiftReport && (currentUserRole == "Admin" || currentUserRole == "Khách") && !adminShowHistorySubView && !adminShiftPickerOpen && !adminSelectedShiftId.empty()) {
         if (adminNextCashierDropdown) adminNextCashierDropdown->drawPopup(window);
     }
 
@@ -3898,7 +4416,7 @@ void CinemaUIApp::render() {
 
         sf::Text mTitle;
         mTitle.setFont(Theme::FontPrimary);
-        mTitle.setCharacterSize(17);
+        mTitle.setCharacterSize(Theme::scaleFont(17));
         mTitle.setStyle(sf::Text::Bold);
         mTitle.setFillColor(sf::Color(15, 23, 42));
         mTitle.setString(toSfString("THÊM GIỚI HẠN ĐỘ TUỔI MỚI"));
@@ -3907,7 +4425,7 @@ void CinemaUIApp::render() {
 
         sf::Text mSub;
         mSub.setFont(Theme::FontPrimary);
-        mSub.setCharacterSize(13);
+        mSub.setCharacterSize(Theme::scaleFont(13));
         mSub.setFillColor(sf::Color(100, 116, 139));
         mSub.setString(toSfString("Nhập mã độ tuổi mới để thêm vào danh sách lựa chọn:"));
         mSub.setPosition(modalX + 30.f, modalY + 52.f);
@@ -3939,34 +4457,15 @@ void CinemaUIApp::renderSidebar() {
     div.setFillColor(Theme::CardBorder);
     window.draw(div);
 
-    // Logo & Brand Header
+    // Logo & Brand Header (Clean enlarged CINESTAR only — removed small descriptions & version badge)
     sf::Text logoText;
     logoText.setFont(Theme::FontCinema);
-    logoText.setCharacterSize(22);
+    logoText.setCharacterSize(Theme::scaleFont(36));
     logoText.setStyle(sf::Text::Bold);
     logoText.setFillColor(sf::Color(6, 182, 212)); // Cyan branding
     logoText.setString(toSfString("CINESTAR"));
-    logoText.setPosition(22.f, 14.f);
+    logoText.setPosition(22.f, 16.f);
     window.draw(logoText);
-
-    // Pill "CineOS v4.2 PRO"
-    RoundedRectRenderer::render(window, sf::Vector2f(130.f, 17.f), sf::Vector2f(96.f, 18.f), 9.f, sf::Color(14, 165, 233, 40));
-    sf::Text osBadge;
-    osBadge.setFont(Theme::FontPrimary);
-    osBadge.setCharacterSize(10);
-    osBadge.setStyle(sf::Text::Bold);
-    osBadge.setFillColor(sf::Color(14, 165, 233));
-    osBadge.setString("CineOS v4.2 PRO");
-    osBadge.setPosition(136.f, 19.f);
-    window.draw(osBadge);
-
-    sf::Text subLogo;
-    subLogo.setFont(Theme::FontPrimary);
-    subLogo.setCharacterSize(10);
-    subLogo.setFillColor(Theme::TextSecondary);
-    subLogo.setString(toSfString("Hệ thống Bán Vé & Rạp Chiếu Phim Cinestar Cinemas Complex"));
-    subLogo.setPosition(22.f, 42.f);
-    window.draw(subLogo);
 
     // Menu Items - Admin excludes SeatBooking (POS) and CRM as requested
     std::vector<std::pair<std::string, ActiveTab>> menuItems;
@@ -3991,15 +4490,6 @@ void CinemaUIApp::renderSidebar() {
             {"Khách hàng (CRM)",     ActiveTab::CRM},
             {"Chốt ca & Báo cáo",    ActiveTab::ShiftReport}
         };
-
-        sf::Text secHeader;
-        secHeader.setFont(Theme::FontPrimary);
-        secHeader.setCharacterSize(11);
-        secHeader.setStyle(sf::Text::Bold);
-        secHeader.setFillColor(sf::Color(148, 163, 184));
-        secHeader.setString(toSfString("MENU NGHIỆP VỤ"));
-        secHeader.setPosition(22.f, 68.f);
-        window.draw(secHeader);
     }
 
     float startY = isStaff ? 92.f : 72.f;
@@ -4033,48 +4523,40 @@ void CinemaUIApp::renderSidebar() {
         // Draw Icon according to target tab
         drawSidebarMenuIcon(window, static_cast<int>(menuItems[i].second), sf::Vector2f(20.f, itemY + 11.f), itemColor);
 
-        // Draw Label
+        // Draw Label (+23% font for Staff, original size for Admin)
         sf::Text label;
         label.setFont(Theme::FontPrimary);
-        label.setCharacterSize(13);
+        label.setCharacterSize(Theme::scaleFont(isStaff ? 16 : 13));
         if (isActive) label.setStyle(sf::Text::Bold);
         label.setFillColor(itemColor);
         label.setString(toSfString(menuItems[i].first));
-        label.setPosition(46.f, itemY + 9.f);
+        label.setPosition(46.f, isStaff ? (itemY + 8.f) : (itemY + 9.f));
         window.draw(label);
-
-        // Badge [KIOSK] for POS Mode
-        if (menuItems[i].second == ActiveTab::SeatBooking) {
-            float badgeX = 175.f;
-            float badgeY = itemY + 10.f;
-            RoundedRectRenderer::render(window, sf::Vector2f(badgeX, badgeY), sf::Vector2f(50.f, 20.f), 10.f, sf::Color(14, 165, 233));
-            sf::Text bText;
-            bText.setFont(Theme::FontPrimary);
-            bText.setCharacterSize(10);
-            bText.setStyle(sf::Text::Bold);
-            bText.setFillColor(sf::Color::White);
-            bText.setString("KIOSK");
-            bText.setPosition(badgeX + 9.f, badgeY + 3.f);
-            window.draw(bText);
-        }
     }
 
     if (isStaff) {
-        float infoY = 805.f;
+        float infoY = 796.f;
         sf::Text txtShift;
         txtShift.setFont(Theme::FontPrimary);
-        txtShift.setCharacterSize(11);
-        txtShift.setFillColor(sf::Color(148, 163, 184));
-        txtShift.setString(toSfString("Ca hiện tại: • Ca Chiếu (14h-22h)"));
-        txtShift.setPosition(22.f, infoY);
+        txtShift.setCharacterSize(Theme::scaleFont(14));
+        std::string sidebarShiftText = "Ca hiện tại: Chưa mở ca";
+        if (!currentShiftId.empty() && !shiftIsClosed) {
+            std::string shortStart = currentShiftStartTime.size() >= 5 ? currentShiftStartTime.substr(0, 5) : currentShiftStartTime;
+            sidebarShiftText = "Ca hiện tại: " + currentShiftId + (shortStart.empty() ? "" : (" (" + shortStart + ")"));
+            txtShift.setFillColor(sf::Color(52, 211, 153));
+        } else {
+            txtShift.setFillColor(sf::Color(148, 163, 184));
+        }
+        txtShift.setString(toSfString(sidebarShiftText));
+        txtShift.setPosition(18.f, infoY);
         window.draw(txtShift);
 
         sf::Text txtKiosk;
         txtKiosk.setFont(Theme::FontPrimary);
-        txtKiosk.setCharacterSize(11);
+        txtKiosk.setCharacterSize(Theme::scaleFont(14));
         txtKiosk.setFillColor(sf::Color(148, 163, 184));
-        txtKiosk.setString(toSfString("Quầy Kiosk: POS-01 (Sảnh A)"));
-        txtKiosk.setPosition(22.f, infoY + 20.f);
+        txtKiosk.setString(toSfString(currentPosTerminal.empty() ? "Quầy POS 01" : currentPosTerminal));
+        txtKiosk.setPosition(18.f, infoY + 24.f);
         window.draw(txtKiosk);
     }
 
@@ -4099,7 +4581,7 @@ void CinemaUIApp::renderSidebar() {
 
     sf::Text avText;
     avText.setFont(Theme::FontPrimary);
-    avText.setCharacterSize(12);
+    avText.setCharacterSize(Theme::scaleFont(12));
     avText.setStyle(sf::Text::Bold);
     avText.setFillColor(Theme::TextPrimary);
     avText.setString((currentUserRole == "Admin") ? "AD" : "ST");
@@ -4110,19 +4592,19 @@ void CinemaUIApp::renderSidebar() {
     // Role Display - NO PERSONAL NAME "Le Tuyet Nhi" - ONLY ROLE AS REQUESTED
     sf::Text uRole;
     uRole.setFont(Theme::FontPrimary);
-    uRole.setCharacterSize(14);
+    uRole.setCharacterSize(Theme::scaleFont(isStaff ? 17 : 14));
     uRole.setStyle(sf::Text::Bold);
     uRole.setFillColor(sf::Color(248, 250, 252));
     uRole.setString(toSfString(currentUserRole == "Admin" ? "Admin" : "Nhân Viên"));
-    uRole.setPosition(68.f, profY + 11.f);
+    uRole.setPosition(68.f, isStaff ? (profY + 8.f) : (profY + 11.f));
     window.draw(uRole);
 
     sf::Text uSub;
     uSub.setFont(Theme::FontPrimary);
-    uSub.setCharacterSize(11);
+    uSub.setCharacterSize(Theme::scaleFont(isStaff ? 13 : 11));
     uSub.setFillColor(Theme::Success);
     uSub.setString(toSfString(currentUserRole == "Admin" ? "Quản Trị Hệ Thống" : "Nhân Sự Vận Hành"));
-    uSub.setPosition(68.f, profY + 31.f);
+    uSub.setPosition(68.f, isStaff ? (profY + 30.f) : (profY + 31.f));
     window.draw(uSub);
 
     // Logout button

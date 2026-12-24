@@ -289,6 +289,21 @@ private:
     std::vector<std::string> posAvailableMovieIds;
     int posSeatScrollPage = 0;
     int posFnbScrollPage = 0;
+    bool posFnbModalOpen = false;
+    int posFnbModalCategory = 0; // 0: Tất cả, 1: Combo, 2: Bắp, 3: Nước
+    int posFnbModalScrollOffset = 0;
+    std::unique_ptr<UIInputBox> inputPosFnbSearch;
+    bool posPointsModalOpen = false;
+    int posRedeemedPoints = 0;
+    double posPointsDiscount = 0.0;
+    std::unique_ptr<UIInputBox> inputPosRedeemPoints;
+    bool posQuickRegModalOpen = false;
+    std::string posQuickRegError;
+    std::unique_ptr<UIInputBox> inputPosQuickRegPhone;
+    std::unique_ptr<UIInputBox> inputPosQuickRegName;
+    std::unique_ptr<UIInputBox> inputPosQuickRegEmail;
+    std::unique_ptr<RoundRectButton> btnPosOpenPointsModal;
+    std::unique_ptr<RoundRectButton> btnPosOpenVoucherPicker;
 
     // Staff CRM UI Components
     struct CrmPointHistoryRecord {
@@ -302,10 +317,32 @@ private:
         std::string noiDung;
         std::string thoiGian;
     };
-    int crmSubTab; // 0: Quản lý Khách hàng, 1: Lịch sử tích điểm
+    int crmSubTab = 0; // 0: Quản lý Khách hàng (mặc định), 1: Lịch sử tích điểm
+    int crmSelectedHistIdx = -1;
+    bool crmShowDetailModal = false;
     std::unique_ptr<UIInputBox> crmSearchInput;
     std::unique_ptr<UIInputBox> crmDateRangeInput;
+    std::unique_ptr<UIInputBox> crmFromDateInput;
+    std::unique_ptr<UIInputBox> crmToDateInput;
     std::vector<CrmPointHistoryRecord> crmPointHistoryList;
+
+    // Sub-tab 0 (Quản lý Khách hàng) auto-filter & search debounce
+    std::string crmCustAppliedQuery;
+    float crmCustSearchDebounceTimer = 0.f;
+    bool crmCustSearchPending = false;
+
+    // Sub-tab 1 (Lịch sử tích điểm) draft vs applied filters + calendar date picker
+    int crmHistDraftDatePreset = 0;    // 0: Tất cả, 1: Hôm nay, 2: 7 ngày, 3: 30 ngày, 4: Tháng này, -1: Tùy chỉnh
+    int crmHistAppliedDatePreset = 0;
+    std::string crmHistAppliedQuery;
+    int crmHistAppliedTypeIdx = 0;
+    std::string crmHistAppliedFromDate;
+    std::string crmHistAppliedToDate;
+    std::string crmHistDateError;
+    int crmCalPickerTarget = 0;        // 0: closed, 1: Từ ngày, 2: Đến ngày
+    int crmCalViewYear = 2026;
+    int crmCalViewMonth = 12;
+
     std::unique_ptr<RoundRectButton> btnCrmSearch;
     std::unique_ptr<RoundRectButton> btnCrmExport;
     std::unique_ptr<RoundRectButton> btnCrmAddModal;
@@ -323,6 +360,7 @@ private:
 
     // Staff Shift Report (Chốt ca & Báo cáo) UI Components
     std::unique_ptr<UIInputBox> inputShiftActualCash;
+    std::unique_ptr<RoundRectButton> btnShiftOpenShift;
     std::unique_ptr<RoundRectButton> btnShiftCalculate;
     std::unique_ptr<RoundRectButton> btnShiftCloseShift;
     std::unique_ptr<RoundRectButton> btnShiftExportReport;
@@ -335,22 +373,37 @@ private:
     long long shiftCalculatedDiff;
     bool shiftIsClosed;
     int shiftCurrentPage;
+    float shiftHistScrollX = 0.f;
 
     // Admin Shift Reconciliation (Báo cáo kết ca & Đối soát doanh thu) UI Components
     std::unique_ptr<RoundRectButton> btnAdminShiftRefresh;
     std::unique_ptr<RoundRectButton> btnAdminShiftExit;
     std::unique_ptr<RoundRectButton> btnAdminShiftHistory;
     std::unique_ptr<DropdownBox> adminNextCashierDropdown;
-    std::unique_ptr<UIInputBox> inputAdminManagerPin;
+    std::unique_ptr<PasswordField> inputAdminManagerPin;
     std::unique_ptr<RoundRectButton> btnAdminCashierHandover;
     std::unique_ptr<RoundRectButton> btnAdminManagerApprove;
     std::unique_ptr<RoundRectButton> btnAdminManagerReject;
     std::string currentShiftId;
+    std::string currentShiftDate;
     std::string currentShiftStartTime;
     std::string currentPosTerminal;
     bool adminShiftApproved;
     bool adminShowHistorySubView;
     int adminSelectedShiftIdx;
+    std::string adminSelectedShiftId;
+    bool adminShiftPickerOpen = false;
+    int adminShiftPickerStatusFilter = 0; // 0: Tất cả, 1: Đang mở, 2: Chờ duyệt, 3: Đã duyệt
+    int adminShiftPickerScroll = 0;
+    int adminShiftPickerHoveredIdx = -1;
+    std::unique_ptr<UIInputBox> inputAdminShiftSearch;
+    std::unique_ptr<RoundRectButton> btnAdminOpenShiftPicker;
+    bool shiftDataLoading = false;
+    std::string shiftLoadError;
+    std::string shiftStatusBannerMsg;
+    bool shiftStatusBannerIsError = false;
+    sf::Clock shiftStatusBannerClock;
+    bool shiftActionInProgress = false;
 
     // View 3: F&B Concessions Components
     std::vector<int> fnbQuantities;
@@ -405,19 +458,49 @@ private:
     std::vector<AuditRecord> auditRecords;
     std::unique_ptr<EditableTable> logsTable;
     std::unique_ptr<RoundRectButton> btnExportLogs;
+    std::unique_ptr<UIInputBox> auditTopSearchInput;
     std::unique_ptr<UIInputBox> auditSearchInput;
     std::unique_ptr<DropdownBox> auditTableDropdown;
     std::unique_ptr<DropdownBox> auditDateDropdown;
+    std::unique_ptr<DropdownBox> auditRoleDropdown;
+    std::unique_ptr<DropdownBox> auditActionDropdown;
+    std::unique_ptr<DropdownBox> auditUserDropdown;
+    std::unique_ptr<DropdownBox> auditPageSizeDropdown;
     std::unique_ptr<RoundRectButton> btnAuditFilterAll;
     std::unique_ptr<RoundRectButton> btnAuditFilterInsert;
     std::unique_ptr<RoundRectButton> btnAuditFilterUpdate;
     std::unique_ptr<RoundRectButton> btnAuditFilterDelete;
+    std::unique_ptr<RoundRectButton> btnAuditClearFilter;
+    std::unique_ptr<RoundRectButton> btnAuditApplyFilter;
     int auditFilterType;
     int auditCurrentPage;
+    int auditDateQuickTab = 0; // 0: Tất cả, 1: Hôm nay, 2: Hôm qua, 3: 7 ngày qua
+    int auditPageSize = 8;
+    bool auditSortAsc = false;
+    bool auditLoading = false;
+    std::string auditLoadError;
+    int auditHoveredRow = -1;
+    double auditTodayRevenue = 0.0;
+    std::string auditLatestInvoiceNote;
     std::string auditTableFilterVal;
     std::string auditDateFilterVal;
+    std::string auditRoleFilterVal;
+    std::string auditActionFilterVal;
+    std::string auditUserFilterVal;
+    // Applied Audit Log filter snapshot (updated only when user clicks "Áp dụng")
+    int auditAppliedDateQuickTab = 0;
+    std::string auditAppliedSearch;
+    std::string auditAppliedRole;
+    std::string auditAppliedAction;
+    std::string auditAppliedUser;
+    bool auditHasPendingFilterChanges = false;
+    void syncAuditPendingFilterFlag();
     void reloadAuditLogs();
     void exportAuditLogsToCSV();
+    void syncLogsLayout(float viewW, float viewH);
+    std::vector<const AuditRecord*> getFilteredAuditRecords() const;
+    void handleLogsClick(sf::Vector2f mousePos);
+    void handleLogsMouseMove(sf::Vector2f mousePos);
 
     // Modal Confirmation Dialog
     std::unique_ptr<UserSelectPopup> confirmPopup;
@@ -700,11 +783,27 @@ private:
     int reportTicketCount;
     int reportFnbCount;
     int reportTotalTxCount;
+    int reportCashCount = 0;
+    int reportQrCount = 0;
+    int reportCardCount = 0;
+    bool reportLoading = false;
+    std::string reportLoadError;
+    std::string reportFilterNotice;
+
+    // Applied filter snapshot (updated only when user clicks "Áp dụng")
+    int appliedReportDateMode = 0;       // 0: Tất cả, 1: Hôm nay, 2: Tháng này, 3: Năm nay, 4: Khoảng ngày, 5: Tháng/năm, 6: Năm
+    int appliedReportStartKey = 0;       // YYYYMMDD (0 = unbounded)
+    int appliedReportEndKey = 0;         // YYYYMMDD (0 = unbounded)
+    int appliedReportShiftIdx = 0;
+    std::string appliedReportCashierId;
+    int appliedReportPaymentIdx = 0;
+    bool reportHasPendingFilterChanges = false;
 
     double reportCashDifference;
     bool reportIsBalanced;
 
     std::unique_ptr<UIInputBox> reportSearchInput;
+    std::unique_ptr<DropdownBox> reportDateModeDropdown;
     std::unique_ptr<UIInputBox> inputReportStartDate;
     std::unique_ptr<UIInputBox> inputReportEndDate;
     std::unique_ptr<DropdownBox> reportShiftDropdown;
@@ -749,11 +848,22 @@ private:
     void setupAccountsView();
     void setupCRMView();
     void reloadCRMData();
+    void switchCrmSubTab(int newSubTab);
+    void applyCrmHistPreset(int preset);
+    bool applyCrmHistFilters();
+    void resetCrmFilters();
+    void openCrmDatePicker(int target);
+    bool handleCrmDatePickerClick(sf::Vector2f mousePos);
     void setupShiftReportView();
     void reloadShiftReportData();
+    void syncShiftReportLayout(float viewW, float viewH);
+    void selectAdminShiftById(const std::string& maCa);
+    bool handleAdminShiftPickerEvent(const sf::Event& event, sf::Vector2f mousePos);
     void setupLogsView();
     void setupReportsView();
     void reloadReportsData();
+    void syncReportsLayout(float viewW, float viewH);
+    void commitReportFilterBar();
     void applyReportFilters();
     void exportRevenueReportCSV();
     void printShiftReceipt();
@@ -783,6 +893,8 @@ private:
 
     void refreshPosShowtimesDropdown();
     void recalculatePosTotals();
+    void openPosQuickRegModal(const std::string& prefillPhone);
+    bool submitPosQuickRegister();
     int getPosRemainingSeats(const std::string& maSuatChieu) const;
     void refreshSeatsForShowtime(const std::string& maSuatChieu);
     void syncShowtimeSelectionToForm(int idx);

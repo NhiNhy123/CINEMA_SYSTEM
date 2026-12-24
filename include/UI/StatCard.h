@@ -70,7 +70,7 @@ public:
         // Value (Big Bold number)
         sf::Text valText;
         valText.setFont(Theme::FontTitle);
-        valText.setCharacterSize(28);
+        valText.setCharacterSize(Theme::scaleFont(28));
         valText.setStyle(sf::Text::Bold);
         valText.setFillColor(Theme::TextPrimary);
         valText.setString(toSfString(value));

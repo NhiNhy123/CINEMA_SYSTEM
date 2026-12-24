@@ -12,111 +12,115 @@
 
 namespace UI {
 
-static std::string formatCommaNumber(long long val) {
+static std::string formatDotNumber(long long val) {
     bool neg = (val < 0);
     if (neg) val = -val;
-    std::string s = std::to_string(val);
-    int n = static_cast<int>(s.length()) - 3;
-    while (n > 0) {
-        s.insert(n, ",");
-        n -= 3;
-    }
-    return neg ? ("-" + s) : s;
-}
-
-static std::string formatDotNumber(long long val) {
-    if (val < 0) val = 0;
     std::string s = std::to_string(val);
     int n = static_cast<int>(s.length()) - 3;
     while (n > 0) {
         s.insert(n, ".");
         n -= 3;
     }
-    return s;
+    return neg ? ("-" + s) : s;
 }
 
 static std::string formatVndCurrency(long long val) {
     return formatDotNumber(val) + " VNĐ";
 }
 
-void CinemaUIApp::setupCRMView() {
-    float startX = sidebarWidth + 24.f; // 274.f
-    float contentW = 1728.f - startX - 24.f; // 1430.f
+static int crmDaysInMonth(int month, int year) {
+    static const int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (month < 1 || month > 12) return 30;
+    if (month == 2) {
+        bool leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+        return leap ? 29 : 28;
+    }
+    return kDays[month - 1];
+}
 
-    crmSubTab = 1; // Default to "Lịch sử tích điểm" matching mockup media_1795194525044_db2db14c.jpg
+static std::string crmFormatDMY(int day, int month, int year) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%02d/%02d/%04d", day, month, year);
+    return std::string(buf);
+}
+
+static void crmGetLocalToday(int& outD, int& outM, int& outY) {
+    std::time_t now = std::time(nullptr);
+    std::tm* lt = std::localtime(&now);
+    if (lt) {
+        outD = lt->tm_mday;
+        outM = lt->tm_mon + 1;
+        outY = lt->tm_year + 1900;
+    } else {
+        outD = 1; outM = 1; outY = 2026;
+    }
+}
+
+static std::string crmAddLocalDays(int offsetDays) {
+    std::time_t now = std::time(nullptr);
+    std::tm lt{};
+    if (std::tm* p = std::localtime(&now)) lt = *p;
+    lt.tm_hour = 12; lt.tm_min = 0; lt.tm_sec = 0;
+    lt.tm_mday += offsetDays;
+    std::mktime(&lt);
+    return crmFormatDMY(lt.tm_mday, lt.tm_mon + 1, lt.tm_year + 1900);
+}
+
+static bool crmParseStrictDMY(const std::string& raw, int& outD, int& outM, int& outY) {
+    std::string s = raw;
+    size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return false;
+    s = s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+
+    int d = 0, m = 0, y = 0;
+    char extra = 0;
+    if (std::sscanf(s.c_str(), "%d/%d/%d%c", &d, &m, &y, &extra) != 3) return false;
+    if (y < 1900 || y > 2100 || m < 1 || m > 12) return false;
+    int maxD = crmDaysInMonth(m, y);
+    if (d < 1 || d > maxD) return false;
+    outD = d; outM = m; outY = y;
+    return true;
+}
+
+void CinemaUIApp::setupCRMView() {
+    float startX = sidebarWidth + 24.f;       // 274.f
+    float pageRight = 1676.f;                 // Safe right margin so nothing clips
+    float contentW = pageRight - startX;      // 1402.f
+
+    crmSubTab = 0; // Default to "Quản lý Khách hàng" on first open
     showCrmAddModal = false;
+    crmShowDetailModal = false;
+    crmSelectedHistIdx = -1;
     crmCurrentPage = 0;
 
-    // 1. Hero Header Right Buttons: "Xuất Excel" & "In nhật ký" (or "+ Thêm hội viên")
-    btnCrmExport = std::make_unique<RoundRectButton>(
-        "Xuất Excel",
-        sf::Vector2f(startX + contentW - 246.f, 92.f),
-        sf::Vector2f(108.f, 36.f),
-        ButtonStyle::Secondary,
-        8.f
-    );
-    btnCrmExport->setFontSize(12);
-    btnCrmExport->setCustomColors(
-        sf::Color::White,
-        sf::Color(248, 250, 252),
-        sf::Color(241, 245, 249),
-        sf::Color(203, 213, 225)
-    );
-    btnCrmExport->setTextColor(sf::Color(30, 41, 59));
-    btnCrmExport->setOnClick([this]() {
-        if (crmSubTab == 1) {
-            std::ofstream f("DATA/nhat_ky_tich_diem_crm.csv");
-            if (f.is_open()) {
-                f << "\xEF\xBB\xBF";
-                f << "Mã GD,Mã KH,Khách hàng,Số điện thoại,Loại giao dịch,Số điểm,Nội dung,Thời gian\n";
-                for (const auto& r : crmPointHistoryList) {
-                    std::string signPts = (r.loaiGiaoDich == "DoiDiem" ? "-" : "+") + std::to_string(r.soDiem);
-                    f << "\"" << r.maGiaoDich << "\","
-                      << "\"" << r.maKhachHang << "\","
-                      << "\"" << r.hoTen << "\","
-                      << "\"" << r.soDienThoai << "\","
-                      << "\"" << (r.loaiGiaoDich == "DoiDiem" ? "Đổi điểm" : "Tích điểm") << "\","
-                      << "\"" << signPts << "\","
-                      << "\"" << r.noiDung << "\","
-                      << "\"" << r.thoiGian << "\"\n";
-                }
-                f.close();
-                ActivityLog::ghiNhan(currentUserId, currentUserRole, "XUAT_EXCEL_CRM", "Xuất lịch sử tích điểm CRM ra file CSV/Excel");
-                if (confirmPopup) {
-                    confirmPopup->show("XUẤT EXCEL THÀNH CÔNG", "Đã xuất bảng lịch sử giao dịch điểm thành viên ra file:\nDATA/nhat_ky_tich_diem_crm.csv", ButtonStyle::Primary, "Đóng", "");
-                }
-            }
-        } else {
-            std::ofstream f("DATA/danh_sach_hoi_vien.csv");
-            if (f.is_open()) {
-                f << "\xEF\xBB\xBF";
-                f << "Mã KH,Họ và Tên,Số điện thoại,Email,Hạng thẻ,Điểm tích lũy,Tổng chi tiêu\n";
-                for (const auto& c : customerList) {
-                    f << "\"" << c.getMaKH() << "\","
-                      << "\"" << c.getHoTen() << "\","
-                      << "\"" << c.getSoDienThoai() << "\","
-                      << "\"" << c.getEmail() << "\","
-                      << "\"" << c.getHangThanhVien() << "\","
-                      << c.getDiemTichLuy() << ","
-                      << c.getTongChiTieu() << "\n";
-                }
-                f.close();
-                ActivityLog::ghiNhan(currentUserId, currentUserRole, "XUAT_CSV_CRM", "Xuất danh sách hội viên CRM ra CSV/Excel");
-                if (confirmPopup) {
-                    confirmPopup->show("XUẤT EXCEL THÀNH CÔNG", "Danh sách hội viên đã được lưu tại:\nDATA/danh_sach_hoi_vien.csv", ButtonStyle::Primary, "Đóng", "");
-                }
-            }
-        }
-    });
+    crmCustAppliedQuery.clear();
+    crmCustSearchDebounceTimer = 0.f;
+    crmCustSearchPending = false;
 
-    btnCrmAddModal = std::make_unique<RoundRectButton>(
-        "In nhật ký",
-        sf::Vector2f(startX + contentW - 128.f, 92.f),
-        sf::Vector2f(108.f, 36.f),
+    crmHistDraftDatePreset = 0; // Default: Tất cả
+    crmHistAppliedDatePreset = 0;
+    crmHistAppliedQuery.clear();
+    crmHistAppliedTypeIdx = 0;
+    crmHistAppliedFromDate.clear();
+    crmHistAppliedToDate.clear();
+    crmHistDateError.clear();
+    crmCalPickerTarget = 0;
+    int td = 1, tmM = 1, ty = 2026;
+    crmGetLocalToday(td, tmM, ty);
+    crmCalViewMonth = tmM;
+    crmCalViewYear = ty;
+
+    // 1. Banner button: "+ Thêm hội viên" ONLY on Sub-tab 0
+    btnCrmExport.reset();
+
+    btnCrmAddModal = std::unique_ptr<RoundRectButton>(new RoundRectButton(
+        "+ Thêm hội viên",
+        sf::Vector2f(startX + contentW - 176.f, 76.f),
+        sf::Vector2f(160.f, 40.f),
         ButtonStyle::Primary,
         8.f
-    );
-    btnCrmAddModal->setFontSize(12);
+    ));
+    btnCrmAddModal->setFontSize(Theme::scaleFont(15));
     btnCrmAddModal->setCustomColors(
         sf::Color(2, 132, 199),
         sf::Color(3, 105, 161),
@@ -124,25 +128,7 @@ void CinemaUIApp::setupCRMView() {
         sf::Color(148, 163, 184)
     );
     btnCrmAddModal->setOnClick([this]() {
-        if (crmSubTab == 1) {
-            std::ofstream f("DATA/in_nhat_ky_diem_crm.txt");
-            if (f.is_open()) {
-                f << "================================================================\n";
-                f << "          CINESTAR NEXUS - NHẬT KÝ GIAO DỊCH ĐIỂM CRM           \n";
-                f << "================================================================\n";
-                for (const auto& r : crmPointHistoryList) {
-                    f << "[" << r.maGiaoDich << "] " << r.thoiGian << " | "
-                      << r.hoTen << " (" << r.soDienThoai << ") | "
-                      << (r.loaiGiaoDich == "DoiDiem" ? "- Đổi điểm: -" : "+ Tích điểm: +") << r.soDiem << " điểm | "
-                      << r.noiDung << "\n";
-                }
-                f.close();
-                ActivityLog::ghiNhan(currentUserId, currentUserRole, "IN_NHAT_KY_CRM", "In nhật ký giao dịch điểm thành viên CRM");
-                if (confirmPopup) {
-                    confirmPopup->show("IN NHẬT KÝ THÀNH CÔNG", "Đã kết xuất bản in nhật ký điểm thành viên ra file:\nDATA/in_nhat_ky_diem_crm.txt", ButtonStyle::Primary, "Đóng", "");
-                }
-            }
-        } else {
+        if (currentUserRole == "Admin" && crmSubTab == 0) {
             showCrmAddModal = true;
             if (inputCrmName) inputCrmName->setText("");
             if (inputCrmPhone) inputCrmPhone->setText("");
@@ -150,43 +136,67 @@ void CinemaUIApp::setupCRMView() {
         }
     });
 
-    // 2. Filter & Search Bar Controls (y = 358.f)
-    float filterY = 358.f;
+    // 2. Standardized Filter Controls (light fill & border, increased ~20% font)
+    float ctrlY = 302.f;
+    sf::Color fBg(248, 250, 252);
+    sf::Color fBrd(203, 213, 225);
+    sf::Color fFoc(2, 132, 199);
+    sf::Color fTxt(15, 23, 42);
+    sf::Color fPlc(148, 163, 184);
+
     crmSearchInput = std::make_unique<UIInputBox>(
-        sf::Vector2f(startX + 16.f, filterY + 11.f),
-        sf::Vector2f(640.f, 38.f),
-        "Tìm theo Mã GD, Tên khách hàng, Số điện thoại...",
-        12
+        sf::Vector2f(startX + 16.f, ctrlY),
+        sf::Vector2f(880.f, 42.f),
+        "Tìm theo Mã KH, Họ tên, SĐT, Email...",
+        Theme::scaleFont(15)
     );
+    crmSearchInput->setColors(fBg, fBrd, fFoc, fTxt, fPlc);
+    crmSearchInput->setCornerRadius(8.f);
 
     crmTierDropdown = std::make_unique<DropdownBox>(
-        sf::Vector2f(startX + 672.f, filterY + 11.f),
-        sf::Vector2f(310.f, 38.f),
-        std::vector<std::string>{"Tất cả loại GD", "+ Tích điểm", "- Đổi điểm"},
+        sf::Vector2f(startX + 910.f, ctrlY),
+        sf::Vector2f(320.f, 42.f),
+        std::vector<std::string>{"Tất cả hạng hội viên", "Hạng Thường (Standard)", "Hạng Thân Thiết / VIP"},
         0
     );
     crmTierDropdown->setLightStyle(true);
-    crmTierDropdown->setFontSize(12);
+    crmTierDropdown->setFontSize(Theme::scaleFont(15));
     crmTierDropdown->setOnSelect([this](int, const std::string&) {
-        crmCurrentPage = 0;
+        if (crmSubTab == 0) {
+            crmCurrentPage = 0; // Auto-filter immediately on Customer tab
+        }
     });
 
-    crmDateRangeInput = std::make_unique<UIInputBox>(
-        sf::Vector2f(startX + 998.f, filterY + 11.f),
-        sf::Vector2f(195.f, 38.f),
-        "Từ ngày - Đến ngày",
-        12
+    crmDateRangeInput.reset();
+
+    crmFromDateInput = std::make_unique<UIInputBox>(
+        sf::Vector2f(startX + 682.f, ctrlY),
+        sf::Vector2f(176.f, 40.f),
+        "DD/MM/YYYY",
+        Theme::scaleFont(14)
     );
-    crmDateRangeInput->setText("01/01/2026 - 31/12/2026");
+    crmFromDateInput->setColors(fBg, fBrd, fFoc, fTxt, fPlc);
+    crmFromDateInput->setCornerRadius(8.f);
+    crmFromDateInput->setText("");
+
+    crmToDateInput = std::make_unique<UIInputBox>(
+        sf::Vector2f(startX + 912.f, ctrlY),
+        sf::Vector2f(176.f, 40.f),
+        "DD/MM/YYYY",
+        Theme::scaleFont(14)
+    );
+    crmToDateInput->setColors(fBg, fBrd, fFoc, fTxt, fPlc);
+    crmToDateInput->setCornerRadius(8.f);
+    crmToDateInput->setText("");
 
     btnCrmSearch = std::make_unique<RoundRectButton>(
-        "Tìm kiếm",
-        sf::Vector2f(startX + 1208.f, filterY + 11.f),
-        sf::Vector2f(152.f, 38.f),
+        "Áp dụng",
+        sf::Vector2f(startX + 1102.f, ctrlY),
+        sf::Vector2f(132.f, 40.f),
         ButtonStyle::Primary,
         8.f
     );
-    btnCrmSearch->setFontSize(12);
+    btnCrmSearch->setFontSize(Theme::scaleFont(14));
     btnCrmSearch->setCustomColors(
         sf::Color(2, 132, 199),
         sf::Color(3, 105, 161),
@@ -194,53 +204,58 @@ void CinemaUIApp::setupCRMView() {
         sf::Color(148, 163, 184)
     );
     btnCrmSearch->setOnClick([this]() {
-        crmCurrentPage = 0;
+        if (crmSubTab == 1) {
+            applyCrmHistFilters();
+        }
     });
 
     btnCrmRefresh = std::make_unique<RoundRectButton>(
-        "↻",
-        sf::Vector2f(startX + 1372.f, filterY + 11.f),
-        sf::Vector2f(42.f, 38.f),
+        "Đặt lại lọc",
+        sf::Vector2f(startX + 1244.f, ctrlY),
+        sf::Vector2f(142.f, 42.f),
         ButtonStyle::Secondary,
         8.f
     );
-    btnCrmRefresh->setFontSize(15);
+    btnCrmRefresh->setFontSize(Theme::scaleFont(15));
     btnCrmRefresh->setCustomColors(
         sf::Color::White,
         sf::Color(248, 250, 252),
         sf::Color(241, 245, 249),
         sf::Color(203, 213, 225)
     );
-    btnCrmRefresh->setTextColor(sf::Color(71, 85, 105));
+    btnCrmRefresh->setOutline(1.f, sf::Color(203, 213, 225));
+    btnCrmRefresh->setTextColor(sf::Color(51, 65, 85));
     btnCrmRefresh->setOnClick([this]() {
-        if (crmSearchInput) crmSearchInput->setText("");
-        if (crmTierDropdown) crmTierDropdown->setSelectedIndex(0);
-        if (crmDateRangeInput) crmDateRangeInput->setText("02/04/2026 - 06/05/2026");
-        crmCurrentPage = 0;
-        reloadCRMData();
+        resetCrmFilters();
     });
 
-    // 3. Pagination Controls (used when > 9 rows or in Customer list)
+    // 3. Pagination Controls (uniform 34px height, 8px radius, y = 902.f)
     btnCrmPrevPage = std::make_unique<RoundRectButton>(
         "< Trước",
-        sf::Vector2f(startX + contentW - 190.f, 916.f),
-        sf::Vector2f(80.f, 26.f),
-        ButtonStyle::Primary,
-        6.f
+        sf::Vector2f(startX + contentW - 216.f, 902.f),
+        sf::Vector2f(94.f, 34.f),
+        ButtonStyle::Secondary,
+        8.f
     );
-    btnCrmPrevPage->setFontSize(11);
+    btnCrmPrevPage->setFontSize(Theme::scaleFont(14));
+    btnCrmPrevPage->setCustomColors(sf::Color::White, sf::Color(248, 250, 252), sf::Color(241, 245, 249), sf::Color(241, 245, 249));
+    btnCrmPrevPage->setOutline(1.f, sf::Color(203, 213, 225));
+    btnCrmPrevPage->setTextColor(sf::Color(51, 65, 85));
     btnCrmPrevPage->setOnClick([this]() {
         if (crmCurrentPage > 0) crmCurrentPage--;
     });
 
     btnCrmNextPage = std::make_unique<RoundRectButton>(
         "Sau >",
-        sf::Vector2f(startX + contentW - 100.f, 916.f),
-        sf::Vector2f(80.f, 26.f),
-        ButtonStyle::Primary,
-        6.f
+        sf::Vector2f(startX + contentW - 114.f, 902.f),
+        sf::Vector2f(94.f, 34.f),
+        ButtonStyle::Secondary,
+        8.f
     );
-    btnCrmNextPage->setFontSize(11);
+    btnCrmNextPage->setFontSize(Theme::scaleFont(14));
+    btnCrmNextPage->setCustomColors(sf::Color::White, sf::Color(248, 250, 252), sf::Color(241, 245, 249), sf::Color(241, 245, 249));
+    btnCrmNextPage->setOutline(1.f, sf::Color(203, 213, 225));
+    btnCrmNextPage->setTextColor(sf::Color(51, 65, 85));
     btnCrmNextPage->setOnClick([this]() {
         crmCurrentPage++;
     });
@@ -279,8 +294,12 @@ void CinemaUIApp::setupCRMView() {
         ButtonStyle::Primary,
         8.f
     );
-    btnCrmSave->setFontSize(13);
+    btnCrmSave->setFontSize(Theme::scaleFont(14));
     btnCrmSave->setOnClick([this]() {
+        if (currentUserRole != "Admin") {
+            showCrmAddModal = false;
+            return;
+        }
         std::string name = inputCrmName ? inputCrmName->getText() : "";
         std::string phone = inputCrmPhone ? inputCrmPhone->getText() : "";
         std::string email = inputCrmEmail ? inputCrmEmail->getText() : "";
@@ -289,10 +308,17 @@ void CinemaUIApp::setupCRMView() {
             name.erase(0, name.find_first_not_of(" \t\r\n"));
             if (!name.empty()) name.erase(name.find_last_not_of(" \t\r\n") + 1);
         }
-        if (!phone.empty()) {
-            phone.erase(0, phone.find_first_not_of(" \t\r\n"));
-            if (!phone.empty()) phone.erase(phone.find_last_not_of(" \t\r\n") + 1);
+        if (!email.empty()) {
+            email.erase(0, email.find_first_not_of(" \t\r\n"));
+            if (!email.empty()) email.erase(email.find_last_not_of(" \t\r\n") + 1);
         }
+        std::string cleanPhone;
+        for (char ch : phone) {
+            if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '-') {
+                cleanPhone.push_back(ch);
+            }
+        }
+        phone = cleanPhone;
 
         if (name.empty() || phone.empty()) {
             if (confirmPopup) {
@@ -302,7 +328,13 @@ void CinemaUIApp::setupCRMView() {
         }
 
         for (const auto& c : customerList) {
-            if (c.getSoDienThoai() == phone) {
+            std::string existingPhone;
+            for (char ch : c.getSoDienThoai()) {
+                if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '-') {
+                    existingPhone.push_back(ch);
+                }
+            }
+            if (existingPhone == phone) {
                 if (confirmPopup) {
                     confirmPopup->show("SỐ ĐIỆN THOẠI ĐÃ TỒN TẠI", "Số điện thoại này đã được đăng ký cho hội viên " + c.getHoTen() + "!", ButtonStyle::Danger, "Đóng", "");
                 }
@@ -318,12 +350,13 @@ void CinemaUIApp::setupCRMView() {
             return;
         }
 
-        // Check if phone number already exists in SQLite users table
+        // Check if phone number already exists in SQLite users table (parameterized)
         bool phoneExists = false;
         std::string existingOwner = "";
-        std::string qPhoneChk = "SELECT maNguoiDung, hoTen FROM users WHERE soDienThoai = '" + phone + "' LIMIT 1;";
+        const char* qPhoneChk = "SELECT maNguoiDung, hoTen FROM users WHERE REPLACE(REPLACE(TRIM(soDienThoai), ' ', ''), '-', '') = ? LIMIT 1;";
         sqlite3_stmt* pStmt = nullptr;
-        if (sqlite3_prepare_v2(dbConn, qPhoneChk.c_str(), -1, &pStmt, nullptr) == SQLITE_OK) {
+        if (sqlite3_prepare_v2(dbConn, qPhoneChk, -1, &pStmt, nullptr) == SQLITE_OK) {
+            sqlite3_bind_text(pStmt, 1, phone.c_str(), -1, SQLITE_TRANSIENT);
             if (sqlite3_step(pStmt) == SQLITE_ROW) {
                 phoneExists = true;
                 const char* oName = reinterpret_cast<const char*>(sqlite3_column_text(pStmt, 1));
@@ -347,48 +380,91 @@ void CinemaUIApp::setupCRMView() {
             return;
         }
 
-        // Generate next unique CUS ID from SQLite
-        int maxId = 4;
+        // Generate next unique padded U-ID (e.g., U006, U007, ...) from SQLite users table
+        int maxU = 0;
         sqlite3_stmt* mStmt = nullptr;
-        const char* qMax = "SELECT MAX(CAST(SUBSTR(maNguoiDung, 4) AS INTEGER)) FROM users WHERE maNguoiDung LIKE 'CUS%';";
-        if (sqlite3_prepare_v2(dbConn, qMax, -1, &mStmt, nullptr) == SQLITE_OK) {
-            if (sqlite3_step(mStmt) == SQLITE_ROW) {
-                int dbMax = sqlite3_column_int(mStmt, 0);
-                if (dbMax > maxId) maxId = dbMax;
+        const char* qAllU = "SELECT maNguoiDung FROM users WHERE maNguoiDung LIKE 'U%';";
+        if (sqlite3_prepare_v2(dbConn, qAllU, -1, &mStmt, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(mStmt) == SQLITE_ROW) {
+                const char* cId = reinterpret_cast<const char*>(sqlite3_column_text(mStmt, 0));
+                if (cId && cId[0] == 'U' && cId[1] != '\0') {
+                    std::string numPart(cId + 1);
+                    bool allDigits = !numPart.empty() && std::all_of(numPart.begin(), numPart.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; });
+                    if (allDigits) {
+                        try {
+                            int v = std::stoi(numPart);
+                            if (v > maxU) maxU = v;
+                        } catch (...) {}
+                    }
+                }
             }
             sqlite3_finalize(mStmt);
         }
 
-        char genId[32];
-        std::snprintf(genId, sizeof(genId), "CUS%03d", maxId + 1);
+        std::string genIdStr;
+        for (int candidate = maxU + 1; candidate < maxU + 1000; ++candidate) {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "U%03d", candidate);
+            bool idTaken = false;
+            sqlite3_stmt* chkId = nullptr;
+            if (sqlite3_prepare_v2(dbConn, "SELECT 1 FROM users WHERE maNguoiDung = ? LIMIT 1;", -1, &chkId, nullptr) == SQLITE_OK) {
+                sqlite3_bind_text(chkId, 1, buf, -1, SQLITE_TRANSIENT);
+                if (sqlite3_step(chkId) == SQLITE_ROW) idTaken = true;
+                sqlite3_finalize(chkId);
+            }
+            if (!idTaken) {
+                genIdStr = buf;
+                break;
+            }
+        }
 
-        std::time_t tNow = std::time(nullptr);
-        char curTimeBuf[32];
-        std::strftime(curTimeBuf, sizeof(curTimeBuf), "%d/%m/%Y %H:%M", std::localtime(&tNow));
+        if (genIdStr.empty()) {
+            sqlite3_close(dbConn);
+            if (confirmPopup) {
+                confirmPopup->show("LỖI TẠO MÃ", "Không thể sinh mã hội viên mới!", ButtonStyle::Danger, "Đóng", "");
+            }
+            return;
+        }
 
-        std::string genCccd = "0792" + phone.substr(std::max(0, (int)phone.size() - 8));
+        std::string genCccd = "0792" + phone.substr(std::max(0, static_cast<int>(phone.size()) - 8));
         while (genCccd.size() < 12) genCccd.push_back('0');
+        std::string loginAcc = "khach_" + phone;
 
-        static std::atomic<unsigned long long> s_crmSeq{100};
-        auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-        std::string gdId = "GD-" + std::to_string(nowMs % 10000000) + "-" + std::to_string(s_crmSeq++);
-
-        // Execute unified transaction for user, customer record, and welcome bonus points
+        // Execute unified transaction for user and customer record (0 default points, no artificial bonus)
         sqlite3_exec(dbConn, "BEGIN IMMEDIATE TRANSACTION;", nullptr, nullptr, nullptr);
 
-        std::string sqlUser = "INSERT INTO users (maNguoiDung, hoTen, soDienThoai, email, ngaySinh, gioiTinh, cccd, taiKhoan, matKhau, vaiTro, trangThaiLamViec, trangThaiTaiKhoan) "
-                              "VALUES ('" + std::string(genId) + "', '" + name + "', '" + phone + "', '" + email + "', '01/01/2000', 'Nam', '" + genCccd + "', 'khach_" + phone + "', '123456', 'Customer', 'DangLam', 'HoatDong');";
-        int rcUser = sqlite3_exec(dbConn, sqlUser.c_str(), nullptr, nullptr, nullptr);
+        bool okUser = false;
+        {
+            sqlite3_stmt* uStmt = nullptr;
+            const char* qUser =
+                "INSERT INTO users (maNguoiDung, hoTen, soDienThoai, email, ngaySinh, gioiTinh, cccd, taiKhoan, matKhau, vaiTro, trangThaiLamViec, trangThaiTaiKhoan) "
+                "VALUES (?, ?, ?, ?, '01/01/2000', 'Nam', ?, ?, '123456', 'Customer', 'DangLam', 'HoatDong');";
+            if (sqlite3_prepare_v2(dbConn, qUser, -1, &uStmt, nullptr) == SQLITE_OK) {
+                sqlite3_bind_text(uStmt, 1, genIdStr.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(uStmt, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(uStmt, 3, phone.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(uStmt, 4, email.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(uStmt, 5, genCccd.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(uStmt, 6, loginAcc.c_str(), -1, SQLITE_TRANSIENT);
+                okUser = (sqlite3_step(uStmt) == SQLITE_DONE);
+                sqlite3_finalize(uStmt);
+            }
+        }
 
-        std::string sqlCust = "INSERT INTO customers (maKhachHang, diemTichLuy, hangThanhVien, tongChiTieu) "
-                              "VALUES ('" + std::string(genId) + "', '50', 'Thuong', '0');";
-        int rcCust = sqlite3_exec(dbConn, sqlCust.c_str(), nullptr, nullptr, nullptr);
+        bool okCust = false;
+        if (okUser) {
+            sqlite3_stmt* cStmt = nullptr;
+            const char* qCust =
+                "INSERT INTO customers (maKhachHang, diemTichLuy, hangThanhVien, tongChiTieu) "
+                "VALUES (?, '0', 'Thuong', '0');";
+            if (sqlite3_prepare_v2(dbConn, qCust, -1, &cStmt, nullptr) == SQLITE_OK) {
+                sqlite3_bind_text(cStmt, 1, genIdStr.c_str(), -1, SQLITE_TRANSIENT);
+                okCust = (sqlite3_step(cStmt) == SQLITE_DONE);
+                sqlite3_finalize(cStmt);
+            }
+        }
 
-        std::string sqlHist = "INSERT INTO customer_points_history (maGiaoDichDiem, maKhachHang, loaiGiaoDich, soDiem, noiDung, thoiGian) "
-                              "VALUES ('" + gdId + "', '" + std::string(genId) + "', 'TichDiem', '50', 'Tích điểm thưởng mở thẻ hội viên mới', '" + std::string(curTimeBuf) + "');";
-        int rcHist = sqlite3_exec(dbConn, sqlHist.c_str(), nullptr, nullptr, nullptr);
-
-        if (rcUser == SQLITE_OK && rcCust == SQLITE_OK && rcHist == SQLITE_OK) {
+        if (okUser && okCust) {
             sqlite3_exec(dbConn, "COMMIT;", nullptr, nullptr, nullptr);
             sqlite3_close(dbConn);
         } else {
@@ -400,12 +476,12 @@ void CinemaUIApp::setupCRMView() {
             return;
         }
 
-        ActivityLog::ghiNhan(currentUserId, currentUserRole, "THEM_HOI_VIEN", "Thêm mới hội viên " + name + " (" + phone + ")");
+        ActivityLog::ghiNhan(currentUserId, currentUserRole, "THEM_HOI_VIEN", "Thêm mới hội viên " + name + " (" + genIdStr + " - " + phone + ")");
         showCrmAddModal = false;
         reloadCRMData();
 
         if (confirmPopup) {
-            confirmPopup->show("ĐĂNG KÝ THÀNH CÔNG", "Hội viên " + name + " (" + std::string(genId) + ") đã được tạo và tặng +50 điểm mở thẻ!", ButtonStyle::Primary, "Đóng", "");
+            confirmPopup->show("ĐĂNG KÝ THÀNH CÔNG", "Hội viên " + name + " (" + genIdStr + ") đã được tạo thành công với 0 điểm tích lũy.", ButtonStyle::Primary, "Đóng", "");
         }
     });
 
@@ -416,7 +492,7 @@ void CinemaUIApp::setupCRMView() {
         ButtonStyle::Secondary,
         8.f
     );
-    btnCrmCancel->setFontSize(13);
+    btnCrmCancel->setFontSize(Theme::scaleFont(14));
     btnCrmCancel->setOnClick([this]() {
         showCrmAddModal = false;
     });
@@ -482,11 +558,298 @@ void CinemaUIApp::reloadCRMData() {
     }
 }
 
+void CinemaUIApp::switchCrmSubTab(int newSubTab) {
+    float startX = sidebarWidth + 24.f;
+    float ctrlY = 302.f;
+
+    crmSubTab = (newSubTab == 1) ? 1 : 0;
+    crmCurrentPage = 0;
+    crmShowDetailModal = false;
+    crmSelectedHistIdx = -1;
+    crmCalPickerTarget = 0;
+    crmHistDateError.clear();
+
+    if (crmSubTab == 0) {
+        if (crmSearchInput) {
+            crmSearchInput->setPosition(sf::Vector2f(startX + 16.f, ctrlY));
+            crmSearchInput->setSize(sf::Vector2f(880.f, 42.f));
+            crmSearchInput->setPlaceholder("Tìm theo Mã KH, Họ tên, SĐT, Email...");
+            crmSearchInput->setFontSize(Theme::scaleFont(15));
+            crmSearchInput->setText(crmCustAppliedQuery);
+        }
+        if (crmTierDropdown) {
+            crmTierDropdown->setPosition(sf::Vector2f(startX + 910.f, ctrlY));
+            crmTierDropdown->setSize(sf::Vector2f(320.f, 42.f));
+            crmTierDropdown->setFontSize(Theme::scaleFont(15));
+            crmTierDropdown->setOptions({"Tất cả hạng hội viên", "Hạng Thường (Standard)", "Hạng Thân Thiết / VIP"}, 0);
+        }
+        if (btnCrmRefresh) {
+            btnCrmRefresh->setPosition(sf::Vector2f(startX + 1244.f, ctrlY));
+            btnCrmRefresh->setSize(sf::Vector2f(142.f, 42.f));
+            btnCrmRefresh->setFontSize(Theme::scaleFont(15));
+        }
+    } else {
+        if (crmSearchInput) {
+            crmSearchInput->setPosition(sf::Vector2f(startX + 16.f, ctrlY));
+            crmSearchInput->setSize(sf::Vector2f(400.f, 40.f));
+            crmSearchInput->setPlaceholder("Tìm Mã GD, Tên khách, SĐT, Nội dung...");
+            crmSearchInput->setFontSize(Theme::scaleFont(14));
+            crmSearchInput->setText(crmHistAppliedQuery);
+        }
+        if (crmTierDropdown) {
+            crmTierDropdown->setPosition(sf::Vector2f(startX + 428.f, ctrlY));
+            crmTierDropdown->setSize(sf::Vector2f(208.f, 40.f));
+            crmTierDropdown->setFontSize(Theme::scaleFont(14));
+            crmTierDropdown->setOptions({"Tất cả loại GD", "+ Tích điểm", "- Đổi điểm"}, crmHistAppliedTypeIdx);
+        }
+        if (crmFromDateInput) {
+            crmFromDateInput->setPosition(sf::Vector2f(startX + 682.f, ctrlY));
+            crmFromDateInput->setSize(sf::Vector2f(176.f, 40.f));
+            crmFromDateInput->setRightInset(34.f);
+            crmFromDateInput->setText(crmHistAppliedFromDate);
+        }
+        if (crmToDateInput) {
+            crmToDateInput->setPosition(sf::Vector2f(startX + 912.f, ctrlY));
+            crmToDateInput->setSize(sf::Vector2f(176.f, 40.f));
+            crmToDateInput->setRightInset(34.f);
+            crmToDateInput->setText(crmHistAppliedToDate);
+        }
+        if (btnCrmSearch) {
+            btnCrmSearch->setPosition(sf::Vector2f(startX + 1102.f, ctrlY));
+            btnCrmSearch->setSize(sf::Vector2f(130.f, 40.f));
+            btnCrmSearch->setFontSize(Theme::scaleFont(14));
+        }
+        if (btnCrmRefresh) {
+            btnCrmRefresh->setPosition(sf::Vector2f(startX + 1244.f, ctrlY));
+            btnCrmRefresh->setSize(sf::Vector2f(142.f, 40.f));
+            btnCrmRefresh->setFontSize(Theme::scaleFont(14));
+        }
+        crmHistDraftDatePreset = crmHistAppliedDatePreset;
+    }
+}
+
+void CinemaUIApp::applyCrmHistPreset(int preset) {
+    // Only updates DRAFT fields; table is NOT filtered until user clicks "Áp dụng"
+    crmHistDraftDatePreset = preset;
+    crmHistDateError.clear();
+    crmCalPickerTarget = 0;
+
+    int td = 1, tmM = 1, ty = 2026;
+    crmGetLocalToday(td, tmM, ty);
+    std::string todayStr = crmFormatDMY(td, tmM, ty);
+
+    std::string fromStr = "";
+    std::string toStr = "";
+    if (preset == 1) { // Hôm nay
+        fromStr = todayStr;
+        toStr = todayStr;
+    } else if (preset == 2) { // 7 ngày
+        fromStr = crmAddLocalDays(-6);
+        toStr = todayStr;
+    } else if (preset == 3) { // 30 ngày
+        fromStr = crmAddLocalDays(-29);
+        toStr = todayStr;
+    } else if (preset == 4) { // Tháng này
+        fromStr = crmFormatDMY(1, tmM, ty);
+        toStr = todayStr;
+    } // preset == 0 (Tất cả): empty fromStr / toStr
+
+    if (crmFromDateInput) crmFromDateInput->setText(fromStr);
+    if (crmToDateInput) crmToDateInput->setText(toStr);
+}
+
+bool CinemaUIApp::applyCrmHistFilters() {
+    auto trimCopy = [](std::string s) {
+        size_t a = s.find_first_not_of(" \t\r\n");
+        if (a == std::string::npos) return std::string();
+        return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+    };
+
+    std::string rawFrom = crmFromDateInput ? trimCopy(crmFromDateInput->getText()) : "";
+    std::string rawTo = crmToDateInput ? trimCopy(crmToDateInput->getText()) : "";
+
+    int fD = 0, fM = 0, fY = 0;
+    int tD = 0, tM = 0, tY = 0;
+    int fromKey = 0, toKey = 0;
+
+    if (!rawFrom.empty()) {
+        if (!crmParseStrictDMY(rawFrom, fD, fM, fY)) {
+            crmHistDateError = "Từ ngày không hợp lệ. Vui lòng chọn hoặc nhập đúng DD/MM/YYYY.";
+            return false;
+        }
+        rawFrom = crmFormatDMY(fD, fM, fY);
+        fromKey = fY * 10000 + fM * 100 + fD;
+    }
+    if (!rawTo.empty()) {
+        if (!crmParseStrictDMY(rawTo, tD, tM, tY)) {
+            crmHistDateError = "Đến ngày không hợp lệ. Vui lòng chọn hoặc nhập đúng DD/MM/YYYY.";
+            return false;
+        }
+        rawTo = crmFormatDMY(tD, tM, tY);
+        toKey = tY * 10000 + tM * 100 + tD;
+    }
+    if (fromKey > 0 && toKey > 0 && fromKey > toKey) {
+        crmHistDateError = "Khoảng ngày không hợp lệ: Từ ngày không được lớn hơn Đến ngày.";
+        return false;
+    }
+
+    crmHistDateError.clear();
+    crmCalPickerTarget = 0;
+    if (crmFromDateInput) crmFromDateInput->setText(rawFrom);
+    if (crmToDateInput) crmToDateInput->setText(rawTo);
+
+    crmHistAppliedQuery = crmSearchInput ? crmSearchInput->getText() : "";
+    crmHistAppliedTypeIdx = crmTierDropdown ? crmTierDropdown->getSelectedIndex() : 0;
+    crmHistAppliedFromDate = rawFrom;
+    crmHistAppliedToDate = rawTo;
+    crmHistAppliedDatePreset = (rawFrom.empty() && rawTo.empty()) ? 0 : crmHistDraftDatePreset;
+    crmCurrentPage = 0;
+    return true;
+}
+
+void CinemaUIApp::resetCrmFilters() {
+    if (crmSearchInput) crmSearchInput->setText("");
+    if (crmTierDropdown) crmTierDropdown->setSelectedIndex(0);
+    crmCurrentPage = 0;
+    crmShowDetailModal = false;
+    crmSelectedHistIdx = -1;
+    crmCalPickerTarget = 0;
+    crmHistDateError.clear();
+
+    if (crmSubTab == 0) {
+        crmCustAppliedQuery.clear();
+        crmCustSearchPending = false;
+        crmCustSearchDebounceTimer = 0.f;
+    } else {
+        if (crmFromDateInput) crmFromDateInput->setText("");
+        if (crmToDateInput) crmToDateInput->setText("");
+        crmHistDraftDatePreset = 0;
+        crmHistAppliedDatePreset = 0;
+        crmHistAppliedQuery.clear();
+        crmHistAppliedTypeIdx = 0;
+        crmHistAppliedFromDate.clear();
+        crmHistAppliedToDate.clear();
+    }
+    reloadCRMData();
+}
+
+void CinemaUIApp::openCrmDatePicker(int target) {
+    if (crmCalPickerTarget == target) {
+        crmCalPickerTarget = 0;
+        return;
+    }
+    crmCalPickerTarget = target;
+    int td = 1, tmM = 1, ty = 2026;
+    crmGetLocalToday(td, tmM, ty);
+    std::string curVal = (target == 1 && crmFromDateInput) ? crmFromDateInput->getText()
+                       : (target == 2 && crmToDateInput) ? crmToDateInput->getText() : "";
+    int d = 0, m = 0, y = 0;
+    if (crmParseStrictDMY(curVal, d, m, y)) {
+        crmCalViewMonth = m;
+        crmCalViewYear = y;
+    } else {
+        crmCalViewMonth = tmM;
+        crmCalViewYear = ty;
+    }
+}
+
+bool CinemaUIApp::handleCrmDatePickerClick(sf::Vector2f mousePos) {
+    if (crmCalPickerTarget != 1 && crmCalPickerTarget != 2) return false;
+
+    float startX = sidebarWidth + 24.f;
+    float popW = 292.f;
+    float popH = 304.f;
+    float popX = (crmCalPickerTarget == 1) ? (startX + 682.f) : (startX + 912.f);
+    if (popX + popW > 1676.f) popX = 1676.f - popW;
+    float popY = 346.f;
+
+    // Outside click closes calendar popup
+    if (mousePos.x < popX || mousePos.x > popX + popW || mousePos.y < popY || mousePos.y > popY + popH) {
+        crmCalPickerTarget = 0;
+        return false;
+    }
+
+    // Prev month (<)
+    if (mousePos.x >= popX + 12.f && mousePos.x <= popX + 42.f && mousePos.y >= popY + 12.f && mousePos.y <= popY + 40.f) {
+        crmCalViewMonth--;
+        if (crmCalViewMonth < 1) { crmCalViewMonth = 12; crmCalViewYear--; }
+        return true;
+    }
+    // Next month (>)
+    if (mousePos.x >= popX + popW - 42.f && mousePos.x <= popX + popW - 12.f && mousePos.y >= popY + 12.f && mousePos.y <= popY + 40.f) {
+        crmCalViewMonth++;
+        if (crmCalViewMonth > 12) { crmCalViewMonth = 1; crmCalViewYear++; }
+        return true;
+    }
+
+    // Calendar day cells (6 rows x 7 cols)
+    std::tm firstDay{};
+    firstDay.tm_year = crmCalViewYear - 1900;
+    firstDay.tm_mon = crmCalViewMonth - 1;
+    firstDay.tm_mday = 1;
+    firstDay.tm_hour = 12;
+    std::mktime(&firstDay);
+    int mondayOffset = (firstDay.tm_wday + 6) % 7; // Mon=0..Sun=6
+    int totalDays = crmDaysInMonth(crmCalViewMonth, crmCalViewYear);
+
+    float gridX = popX + 12.f;
+    float gridY = popY + 78.f;
+    float cellW = 38.f;
+    float cellH = 30.f;
+
+    for (int d = 1; d <= totalDays; ++d) {
+        int slot = mondayOffset + (d - 1);
+        int row = slot / 7;
+        int col = slot % 7;
+        float cx = gridX + static_cast<float>(col) * cellW;
+        float cy = gridY + static_cast<float>(row) * cellH;
+        if (mousePos.x >= cx && mousePos.x <= cx + cellW && mousePos.y >= cy && mousePos.y <= cy + cellH) {
+            std::string picked = crmFormatDMY(d, crmCalViewMonth, crmCalViewYear);
+            if (crmCalPickerTarget == 1 && crmFromDateInput) crmFromDateInput->setText(picked);
+            if (crmCalPickerTarget == 2 && crmToDateInput) crmToDateInput->setText(picked);
+            crmHistDraftDatePreset = -1; // Custom draft range
+            crmHistDateError.clear();
+            crmCalPickerTarget = 0;
+            return true;
+        }
+    }
+
+    // Footer buttons: Hôm nay | Xóa | Đóng
+    float fY = popY + popH - 38.f;
+    if (mousePos.y >= fY && mousePos.y <= fY + 28.f) {
+        if (mousePos.x >= popX + 12.f && mousePos.x <= popX + 94.f) {
+            int td = 1, tmM = 1, ty = 2026;
+            crmGetLocalToday(td, tmM, ty);
+            std::string picked = crmFormatDMY(td, tmM, ty);
+            if (crmCalPickerTarget == 1 && crmFromDateInput) crmFromDateInput->setText(picked);
+            if (crmCalPickerTarget == 2 && crmToDateInput) crmToDateInput->setText(picked);
+            crmHistDraftDatePreset = -1;
+            crmHistDateError.clear();
+            crmCalPickerTarget = 0;
+            return true;
+        }
+        if (mousePos.x >= popX + 102.f && mousePos.x <= popX + 162.f) {
+            if (crmCalPickerTarget == 1 && crmFromDateInput) crmFromDateInput->setText("");
+            if (crmCalPickerTarget == 2 && crmToDateInput) crmToDateInput->setText("");
+            crmHistDraftDatePreset = -1;
+            crmHistDateError.clear();
+            crmCalPickerTarget = 0;
+            return true;
+        }
+        if (mousePos.x >= popX + popW - 76.f && mousePos.x <= popX + popW - 12.f) {
+            crmCalPickerTarget = 0;
+            return true;
+        }
+    }
+    return true;
+}
+
 void CinemaUIApp::renderCRMView() {
     float contentAreaW = 1728.f - sidebarWidth;
     float contentAreaH = 972.f;
-    float startX = sidebarWidth + 24.f; // 274.f
-    float contentW = 1728.f - startX - 24.f; // 1430.f
+    float startX = sidebarWidth + 24.f;       // 274.f
+    float pageRight = 1676.f;                 // Safe right margin so staff name & buttons never clip
+    float contentW = pageRight - startX;      // 1402.f
 
     // Background Canvas (#f8fafc)
     sf::RectangleShape bgRect(sf::Vector2f(contentAreaW, contentAreaH));
@@ -494,10 +857,14 @@ void CinemaUIApp::renderCRMView() {
     bgRect.setFillColor(sf::Color(248, 250, 252));
     window.draw(bgRect);
 
+    auto scaleCrmFont = [](unsigned int sz) -> unsigned int {
+        return static_cast<unsigned int>(std::round(static_cast<float>(sz * Theme::scaleFont(1)) * 1.12f));
+    };
+
     auto drawTxt = [&](const std::string& text, float x, float y, unsigned int size, const sf::Color& color, bool bold = false) {
         sf::Text t;
         t.setFont(Theme::FontPrimary);
-        t.setCharacterSize(size);
+        t.setCharacterSize(scaleCrmFont(size));
         t.setFillColor(color);
         if (bold) t.setStyle(sf::Text::Bold);
         t.setString(toSfString(text));
@@ -508,7 +875,7 @@ void CinemaUIApp::renderCRMView() {
     auto drawRightTxt = [&](const std::string& text, float rightX, float y, unsigned int size, const sf::Color& color, bool bold = false) {
         sf::Text t;
         t.setFont(Theme::FontPrimary);
-        t.setCharacterSize(size);
+        t.setCharacterSize(scaleCrmFont(size));
         t.setFillColor(color);
         if (bold) t.setStyle(sf::Text::Bold);
         t.setString(toSfString(text));
@@ -520,7 +887,7 @@ void CinemaUIApp::renderCRMView() {
     auto drawCenteredTxt = [&](const std::string& text, float cx, float cy, unsigned int size, const sf::Color& color, bool bold = false) {
         sf::Text t;
         t.setFont(Theme::FontPrimary);
-        t.setCharacterSize(size);
+        t.setCharacterSize(scaleCrmFont(size));
         t.setFillColor(color);
         if (bold) t.setStyle(sf::Text::Bold);
         t.setString(toSfString(text));
@@ -530,9 +897,9 @@ void CinemaUIApp::renderCRMView() {
     };
 
     // ==========================================
-    // 1. TOP BAR (White Header Bar y = 0..52)
+    // 1. TOP BAR (y = 0..56, enlarged CINESTAR, no "POS & CRM", cleanly right-aligned staff info)
     // ==========================================
-    float topH = 52.f;
+    float topH = 56.f;
     sf::RectangleShape topBar(sf::Vector2f(contentAreaW, topH));
     topBar.setPosition(sidebarWidth, 0.f);
     topBar.setFillColor(sf::Color::White);
@@ -543,108 +910,65 @@ void CinemaUIApp::renderCRMView() {
     topDiv.setFillColor(sf::Color(226, 232, 240));
     window.draw(topDiv);
 
-    // Left: CINESTAR + [POS & CRM] badge
-    drawTxt("CINESTAR", startX, 15.f, 15, sf::Color(15, 23, 42), true);
-    RoundedRectRenderer::render(
-        window,
-        sf::Vector2f(startX + 94.f, 9.f),
-        sf::Vector2f(58.f, 34.f),
-        6.f,
-        sf::Color(248, 250, 252),
-        1.f,
-        sf::Color(226, 232, 240)
-    );
-    drawTxt("POS &", startX + 104.f, 11.f, 9, sf::Color(100, 116, 139), true);
-    drawTxt("CRM", startX + 104.f, 24.f, 9, sf::Color(100, 116, 139), true);
+    // Left: Enlarged CINESTAR only (no "POS & CRM")
+    drawTxt("CINESTAR", startX, 14.f, 22, sf::Color(15, 23, 42), true);
 
-    // Right: Vai trò: [Nhân viên] | Xin chào, Lâm Văn Dĩ
-    drawTxt("Vai trò:", 1728.f - 392.f, 17.f, 12, sf::Color(100, 116, 139));
-    RoundedRectRenderer::render(
-        window,
-        sf::Vector2f(1728.f - 332.f, 9.f),
-        sf::Vector2f(78.f, 34.f),
-        6.f,
-        sf::Color(224, 242, 254)
-    );
-    drawCenteredTxt("Nhân viên", 1728.f - 293.f, 26.f, 11, sf::Color(2, 132, 199), true);
-
-    sf::RectangleShape topVDiv(sf::Vector2f(1.f, 22.f));
-    topVDiv.setPosition(1728.f - 238.f, 15.f);
-    topVDiv.setFillColor(sf::Color(226, 232, 240));
-    window.draw(topVDiv);
-
-    std::string greetName = "Lâm Văn Dĩ";
+    // Right: Dynamically right-aligned staff name + role pill (flush to pageRight = 1676.f)
+    std::string greetName = currentUserName.empty() ? "Nhân viên" : currentUserName;
     for (const auto& u : staffUserList) {
         if (u.maNguoiDung == currentUserId && !u.hoTen.empty()) {
             greetName = u.hoTen;
             break;
         }
     }
-    drawTxt("Xin chào,", 1728.f - 222.f, 17.f, 12, sf::Color(100, 116, 139));
-    drawTxt(greetName, 1728.f - 150.f, 17.f, 12, sf::Color(15, 23, 42), true);
+    sf::Text tGreet(toSfString(greetName), Theme::FontPrimary, Theme::scaleFont(15));
+    tGreet.setStyle(sf::Text::Bold);
+    float nameW = tGreet.getLocalBounds().width;
+    float nameX = pageRight - nameW;
+    drawTxt(greetName, nameX, 18.f, 15, sf::Color(15, 23, 42), true);
+
+    std::string roleLbl = (currentUserRole == "Admin") ? "Quản trị viên" : "Nhân viên";
+    float rolePillW = 104.f;
+    float rolePillX = nameX - 14.f - rolePillW;
+    RoundedRectRenderer::render(window, sf::Vector2f(rolePillX, 13.f), sf::Vector2f(rolePillW, 30.f), 15.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
+    drawCenteredTxt(roleLbl, rolePillX + rolePillW * 0.5f, 28.f, 13, sf::Color(2, 132, 199), true);
 
     // ==========================================
-    // 2. HERO BANNER CARD (y = 64.f, h = 98.f)
+    // 2. CLEAN COMPACT BANNER (y = 66.f, h = 60.f)
     // ==========================================
-    float heroY = 64.f;
-    float heroH = 98.f;
+    float heroY = 66.f;
+    float heroH = 60.f;
     RoundedRectRenderer::render(
         window,
         sf::Vector2f(startX, heroY),
         sf::Vector2f(contentW, heroH),
         12.f,
-        sf::Color(244, 249, 255),
+        sf::Color::White,
         1.f,
-        sf::Color(219, 234, 254)
+        sf::Color(226, 232, 240)
     );
 
-    // Subtle CRM background watermark on right of Hero Card
-    drawTxt("CRM", startX + contentW - 220.f, heroY + 26.f, 52, sf::Color(219, 234, 254, 150), true);
-
-    // Blue Star Icon Box
-    RoundedRectRenderer::render(
-        window,
-        sf::Vector2f(startX + 20.f, heroY + 16.f),
-        sf::Vector2f(32.f, 32.f),
-        8.f,
-        sf::Color(2, 132, 199)
-    );
+    RoundedRectRenderer::render(window, sf::Vector2f(startX + 18.f, heroY + 14.f), sf::Vector2f(32.f, 32.f), 8.f, sf::Color(2, 132, 199));
     sf::CircleShape starRing(9.f);
     starRing.setFillColor(sf::Color::Transparent);
     starRing.setOutlineThickness(1.6f);
     starRing.setOutlineColor(sf::Color::White);
-    starRing.setPosition(startX + 27.f, heroY + 23.f);
+    starRing.setPosition(startX + 25.f, heroY + 21.f);
     window.draw(starRing);
-    drawCenteredTxt("★", startX + 36.f, heroY + 32.f, 11, sf::Color::White, true);
 
-    // Hero Title & Sticker Badge
-    drawTxt("QUẢN LÝ KHÁCH HÀNG & CRM", startX + 62.f, heroY + 18.f, 18, sf::Color(15, 23, 42), true);
+    drawTxt("QUẢN LÝ KHÁCH HÀNG & CRM", startX + 62.f, heroY + 16.f, 21, sf::Color(15, 23, 42), true);
 
-    RoundedRectRenderer::render(
-        window,
-        sf::Vector2f(startX + 382.f, heroY + 20.f),
-        sf::Vector2f(122.f, 22.f),
-        6.f,
-        sf::Color(224, 242, 254),
-        1.f,
-        sf::Color(186, 230, 253)
-    );
-    drawCenteredTxt("CINESTAR NEXUS", startX + 382.f + 61.f, heroY + 31.f, 9.5, sf::Color(2, 132, 199), true);
-
-    drawTxt("Quản lý thông tin hội viên, điểm thưởng, phân hạng thành viên và tra cứu lịch sử giao dịch điểm tích lũy trong toàn hệ", startX + 20.f, heroY + 54.f, 11.5, sf::Color(100, 116, 139));
-    drawTxt("thống cụm rạp.", startX + 20.f, heroY + 72.f, 11.5, sf::Color(100, 116, 139));
-
-    if (btnCrmAddModal) {
-        btnCrmAddModal->setText(crmSubTab == 1 ? "In nhật ký" : "+ Thêm hội viên");
+    // Hide "+ Thêm hội viên" for Staff; keep Admin permission intact
+    if (currentUserRole == "Admin" && crmSubTab == 0 && btnCrmAddModal) {
+        btnCrmAddModal->setText("+ Thêm hội viên");
         btnCrmAddModal->draw(window);
     }
-    if (btnCrmExport) btnCrmExport->draw(window);
 
     // ==========================================
-    // 3. SUB-TAB SWITCHER BAR (y = 174.f, h = 46.f)
+    // 3. SUB-TAB SWITCHER BAR (y = 136.f, h = 48.f — no server status clutter)
     // ==========================================
-    float tabBarY = 174.f;
-    float tabBarH = 46.f;
+    float tabBarY = 136.f;
+    float tabBarH = 48.f;
     RoundedRectRenderer::render(
         window,
         sf::Vector2f(startX, tabBarY),
@@ -655,169 +979,81 @@ void CinemaUIApp::renderCRMView() {
         sf::Color(226, 232, 240)
     );
 
-    // Sub-tab 0: Quản lý Khách hàng
-    float tab0X = startX + 10.f;
-    float tabW = 176.f;
-    float tabH = 34.f;
+    float tab0X = startX + 8.f;
+    float tabW = 212.f;
+    float tabH = 36.f;
     if (crmSubTab == 0) {
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(tab0X, tabBarY + 6.f),
-            sf::Vector2f(tabW, tabH),
-            8.f,
-            sf::Color::White,
-            1.f,
-            sf::Color(203, 213, 225)
-        );
+        RoundedRectRenderer::render(window, sf::Vector2f(tab0X, tabBarY + 6.f), sf::Vector2f(tabW, tabH), 8.f, sf::Color::White, 1.f, sf::Color(203, 213, 225));
     }
-    drawCenteredTxt("Quản lý Khách hàng", tab0X + tabW / 2.f, tabBarY + 23.f, 11.5, crmSubTab == 0 ? sf::Color(2, 132, 199) : sf::Color(71, 85, 105), true);
+    drawCenteredTxt("Quản lý Khách hàng", tab0X + tabW * 0.5f, tabBarY + 24.f, 14, crmSubTab == 0 ? sf::Color(2, 132, 199) : sf::Color(71, 85, 105), true);
 
-    // Sub-tab 1: Lịch sử tích điểm •
-    float tab1X = startX + 194.f;
+    float tab1X = tab0X + tabW + 8.f;
     if (crmSubTab == 1) {
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(tab1X, tabBarY + 6.f),
-            sf::Vector2f(tabW, tabH),
-            8.f,
-            sf::Color::White,
-            1.f,
-            sf::Color(203, 213, 225)
-        );
+        RoundedRectRenderer::render(window, sf::Vector2f(tab1X, tabBarY + 6.f), sf::Vector2f(tabW, tabH), 8.f, sf::Color::White, 1.f, sf::Color(203, 213, 225));
     }
-    drawCenteredTxt("Lịch sử tích điểm", tab1X + tabW / 2.f - 4.f, tabBarY + 23.f, 11.5, crmSubTab == 1 ? sf::Color(2, 132, 199) : sf::Color(71, 85, 105), true);
-    sf::CircleShape tabDot(3.f);
-    tabDot.setFillColor(sf::Color(2, 132, 199));
-    tabDot.setPosition(tab1X + tabW - 22.f, tabBarY + 20.f);
-    window.draw(tabDot);
-
-    // Right status indicator: Máy chủ POS & CRM: Sẵn sàng
-    sf::CircleShape srvDot(4.f);
-    srvDot.setFillColor(sf::Color(16, 185, 129));
-    srvDot.setPosition(startX + contentW - 216.f, tabBarY + 19.f);
-    window.draw(srvDot);
-    drawTxt("Máy chủ POS & CRM: Sẵn sàng", startX + contentW - 202.f, tabBarY + 15.f, 11.5, sf::Color(51, 65, 85), true);
+    drawCenteredTxt("Lịch sử tích điểm", tab1X + tabW * 0.5f, tabBarY + 24.f, 14, crmSubTab == 1 ? sf::Color(2, 132, 199) : sf::Color(71, 85, 105), true);
 
     // ==========================================
-    // 4. THREE SUMMARY KPI CARDS (y = 232.f, h = 112.f)
+    // 4. THREE COMPACT KPI CARDS (y = 194.f, h = 88.f — ~20% larger typography, no small notes)
     // ==========================================
-    float kpiY = 232.f;
-    float kpiH = 112.f;
+    float kpiY = 194.f;
+    float kpiH = 88.f;
     float kpiGap = 16.f;
     float kpiW = (contentW - 2.f * kpiGap) / 3.f;
 
-    // Dynamically calculate points statistics from SQLite crmPointHistoryList
     long long totalAccumulatedPts = 0;
     long long totalRedeemedPts = 0;
     int totalPointTx = static_cast<int>(crmPointHistoryList.size());
 
     for (const auto& r : crmPointHistoryList) {
-        if (r.loaiGiaoDich == "DoiDiem") {
-            totalRedeemedPts += r.soDiem;
-        } else {
-            totalAccumulatedPts += r.soDiem;
-        }
+        if (r.loaiGiaoDich == "DoiDiem") totalRedeemedPts += r.soDiem;
+        else totalAccumulatedPts += r.soDiem;
     }
 
     if (crmSubTab == 1) {
-        // KPI Card 1: TỔNG ĐIỂM ĐÃ TÍCH
         float c1X = startX;
         RoundedRectRenderer::render(window, sf::Vector2f(c1X, kpiY), sf::Vector2f(kpiW, kpiH), 12.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-        drawTxt("TỔNG ĐIỂM ĐÃ TÍCH", c1X + 20.f, kpiY + 16.f, 11, sf::Color(100, 116, 139), true);
-        std::string accStr = "+" + formatCommaNumber(totalAccumulatedPts);
-        drawTxt(accStr, c1X + 20.f, kpiY + 38.f, 23, sf::Color(5, 150, 105), true);
-        drawTxt("điểm", c1X + 28.f + static_cast<float>(accStr.size()) * 12.5f, kpiY + 49.f, 12, sf::Color(71, 85, 105), true);
+        drawTxt("TỔNG ĐIỂM ĐÃ TÍCH", c1X + 20.f, kpiY + 14.f, 13, sf::Color(100, 116, 139), true);
+        drawTxt("+" + formatDotNumber(totalAccumulatedPts) + " điểm", c1X + 20.f, kpiY + 40.f, 27, sf::Color(5, 150, 105), true);
 
-        RoundedRectRenderer::render(window, sf::Vector2f(c1X + 20.f, kpiY + 78.f), sf::Vector2f(148.f, 22.f), 6.f, sf::Color(236, 253, 245));
-        drawCenteredTxt("Tổng điểm tích lũy thực tế", c1X + 20.f + 74.f, kpiY + 89.f, 10, sf::Color(5, 150, 105), true);
-
-        // Right Green '+' Icon Box
-        RoundedRectRenderer::render(window, sf::Vector2f(c1X + kpiW - 64.f, kpiY + 34.f), sf::Vector2f(44.f, 44.f), 10.f, sf::Color(236, 253, 245));
-        sf::CircleShape plusCircle(11.f);
-        plusCircle.setFillColor(sf::Color(5, 150, 105));
-        plusCircle.setPosition(c1X + kpiW - 53.f, kpiY + 45.f);
-        window.draw(plusCircle);
-        drawCenteredTxt("+", c1X + kpiW - 42.f, kpiY + 55.f, 14, sf::Color::White, true);
-
-        // KPI Card 2: TỔNG ĐIỂM ĐÃ ĐỔI / GIẢM GIÁ
         float c2X = startX + kpiW + kpiGap;
         RoundedRectRenderer::render(window, sf::Vector2f(c2X, kpiY), sf::Vector2f(kpiW, kpiH), 12.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-        drawTxt("TỔNG ĐIỂM ĐÃ ĐỔI / GIẢM GIÁ", c2X + 20.f, kpiY + 16.f, 11, sf::Color(100, 116, 139), true);
-        std::string redStr = "-" + formatCommaNumber(totalRedeemedPts);
-        drawTxt(redStr, c2X + 20.f, kpiY + 38.f, 23, sf::Color(225, 29, 72), true);
-        drawTxt("điểm", c2X + 28.f + static_cast<float>(redStr.size()) * 12.5f, kpiY + 49.f, 12, sf::Color(71, 85, 105), true);
+        drawTxt("TỔNG ĐIỂM ĐÃ ĐỔI", c2X + 20.f, kpiY + 14.f, 13, sf::Color(100, 116, 139), true);
+        drawTxt("-" + formatDotNumber(totalRedeemedPts) + " điểm", c2X + 20.f, kpiY + 40.f, 27, sf::Color(225, 29, 72), true);
 
-        std::string eqVndStr = "Tương đương " + formatCommaNumber(totalRedeemedPts * 100) + " đ chiết khấu";
-        RoundedRectRenderer::render(window, sf::Vector2f(c2X + 20.f, kpiY + 78.f), sf::Vector2f(210.f, 22.f), 6.f, sf::Color(255, 241, 242));
-        drawCenteredTxt(eqVndStr, c2X + 20.f + 105.f, kpiY + 89.f, 10, sf::Color(225, 29, 72), true);
-
-        // Right Red Gift Icon Box
-        RoundedRectRenderer::render(window, sf::Vector2f(c2X + kpiW - 64.f, kpiY + 34.f), sf::Vector2f(44.f, 44.f), 10.f, sf::Color(255, 241, 242));
-        RoundedRectRenderer::render(window, sf::Vector2f(c2X + kpiW - 51.f, kpiY + 49.f), sf::Vector2f(18.f, 16.f), 3.f, sf::Color::White, 1.5f, sf::Color(225, 29, 72));
-        sf::RectangleShape giftV(sf::Vector2f(1.5f, 16.f));
-        giftV.setPosition(c2X + kpiW - 42.75f, kpiY + 49.f);
-        giftV.setFillColor(sf::Color(225, 29, 72));
-        window.draw(giftV);
-        sf::RectangleShape giftH(sf::Vector2f(18.f, 1.5f));
-        giftH.setPosition(c2X + kpiW - 51.f, kpiY + 55.f);
-        giftH.setFillColor(sf::Color(225, 29, 72));
-        window.draw(giftH);
-
-        // KPI Card 3: TỔNG SỐ GIAO DỊCH ĐIỂM
         float c3X = startX + 2.f * (kpiW + kpiGap);
         RoundedRectRenderer::render(window, sf::Vector2f(c3X, kpiY), sf::Vector2f(kpiW, kpiH), 12.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-        drawTxt("TỔNG SỐ GIAO DỊCH ĐIỂM", c3X + 20.f, kpiY + 16.f, 11, sf::Color(100, 116, 139), true);
-        std::string txCountStr = std::to_string(totalPointTx);
-        drawTxt(txCountStr, c3X + 20.f, kpiY + 38.f, 23, sf::Color(15, 23, 42), true);
-        drawTxt("lượt thao tác", c3X + 28.f + static_cast<float>(txCountStr.size()) * 14.f, kpiY + 49.f, 12, sf::Color(71, 85, 105), true);
-
-        RoundedRectRenderer::render(window, sf::Vector2f(c3X + 20.f, kpiY + 78.f), sf::Vector2f(195.f, 22.f), 6.f, sf::Color(240, 249, 255));
-        drawCenteredTxt("Tất cả giao dịch ghi nhận hợp lệ", c3X + 20.f + 97.5f, kpiY + 89.f, 10, sf::Color(2, 132, 199), true);
-
-        // Right Blue Icon Box
-        RoundedRectRenderer::render(window, sf::Vector2f(c3X + kpiW - 64.f, kpiY + 34.f), sf::Vector2f(44.f, 44.f), 10.f, sf::Color(240, 249, 255));
-        sf::CircleShape blueDot(3.f);
-        blueDot.setFillColor(sf::Color(2, 132, 199));
-        blueDot.setPosition(c3X + kpiW - 45.f, kpiY + 53.f);
-        window.draw(blueDot);
+        drawTxt("TỔNG GIAO DỊCH ĐIỂM", c3X + 20.f, kpiY + 14.f, 13, sf::Color(100, 116, 139), true);
+        drawTxt(formatDotNumber(totalPointTx) + " giao dịch", c3X + 20.f, kpiY + 40.f, 27, sf::Color(15, 23, 42), true);
     } else {
-        // Sub-tab 0 KPI Cards: Tổng hội viên, Tổng điểm khả dụng, Tổng doanh thu tích lũy
         long long activePts = 0;
         long long totalSpent = 0;
-        int vipCount = 0;
         for (const auto& c : customerList) {
             activePts += c.getDiemTichLuy();
             totalSpent += c.getTongChiTieu();
-            if (c.getHangThanhVien() == "VIP" || c.getHangThanhVien() == "ThanThiet") vipCount++;
         }
 
         float c1X = startX;
         RoundedRectRenderer::render(window, sf::Vector2f(c1X, kpiY), sf::Vector2f(kpiW, kpiH), 12.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-        drawTxt("TỔNG HỘI VIÊN ĐĂNG KÝ", c1X + 20.f, kpiY + 16.f, 11, sf::Color(100, 116, 139), true);
-        drawTxt(std::to_string(customerList.size()) + " hội viên", c1X + 20.f, kpiY + 40.f, 22, sf::Color(2, 132, 199), true);
-        RoundedRectRenderer::render(window, sf::Vector2f(c1X + 20.f, kpiY + 78.f), sf::Vector2f(190.f, 22.f), 6.f, sf::Color(240, 249, 255));
-        drawCenteredTxt(std::to_string(vipCount) + " hội viên Thân Thiết / VIP", c1X + 20.f + 95.f, kpiY + 89.f, 10, sf::Color(2, 132, 199), true);
+        drawTxt("TỔNG HỘI VIÊN", c1X + 20.f, kpiY + 14.f, 13, sf::Color(100, 116, 139), true);
+        drawTxt(formatDotNumber(static_cast<long long>(customerList.size())) + " hội viên", c1X + 20.f, kpiY + 40.f, 27, sf::Color(2, 132, 199), true);
 
         float c2X = startX + kpiW + kpiGap;
         RoundedRectRenderer::render(window, sf::Vector2f(c2X, kpiY), sf::Vector2f(kpiW, kpiH), 12.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-        drawTxt("TỔNG ĐIỂM ĐANG LƯU HÀNH", c2X + 20.f, kpiY + 16.f, 11, sf::Color(100, 116, 139), true);
-        drawTxt(formatCommaNumber(activePts) + " điểm", c2X + 20.f, kpiY + 40.f, 22, sf::Color(5, 150, 105), true);
-        RoundedRectRenderer::render(window, sf::Vector2f(c2X + 20.f, kpiY + 78.f), sf::Vector2f(185.f, 22.f), 6.f, sf::Color(236, 253, 245));
-        drawCenteredTxt("Sẵn sàng quy đổi ưu đãi tại quầy", c2X + 20.f + 92.5f, kpiY + 89.f, 10, sf::Color(5, 150, 105), true);
+        drawTxt("ĐIỂM ĐANG LƯU HÀNH", c2X + 20.f, kpiY + 14.f, 13, sf::Color(100, 116, 139), true);
+        drawTxt(formatDotNumber(activePts) + " điểm", c2X + 20.f, kpiY + 40.f, 27, sf::Color(5, 150, 105), true);
 
         float c3X = startX + 2.f * (kpiW + kpiGap);
         RoundedRectRenderer::render(window, sf::Vector2f(c3X, kpiY), sf::Vector2f(kpiW, kpiH), 12.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-        drawTxt("TỔNG CHI TIÊU HỘI VIÊN", c3X + 20.f, kpiY + 16.f, 11, sf::Color(100, 116, 139), true);
-        drawTxt(formatVndCurrency(totalSpent), c3X + 20.f, kpiY + 40.f, 22, sf::Color(15, 23, 42), true);
-        RoundedRectRenderer::render(window, sf::Vector2f(c3X + 20.f, kpiY + 78.f), sf::Vector2f(195.f, 22.f), 6.f, sf::Color(254, 243, 199));
-        drawCenteredTxt("Tự động xét hạng thẻ theo chi tiêu", c3X + 20.f + 97.5f, kpiY + 89.f, 10, sf::Color(180, 83, 9), true);
+        drawTxt("TỔNG CHI TIÊU HỘI VIÊN", c3X + 20.f, kpiY + 14.f, 13, sf::Color(100, 116, 139), true);
+        drawTxt(formatVndCurrency(totalSpent), c3X + 20.f, kpiY + 40.f, 27, sf::Color(15, 23, 42), true);
     }
 
     // ==========================================
-    // 5. SEARCH & FILTER BAR CARD (y = 356.f, h = 60.f)
+    // 5. SEARCH & FILTER BAR CARD
     // ==========================================
-    float filterCardY = 356.f;
-    float filterCardH = 60.f;
+    float filterCardY = 292.f;
+    float filterCardH = (crmSubTab == 1) ? 102.f : 62.f;
     RoundedRectRenderer::render(
         window,
         sf::Vector2f(startX, filterCardY),
@@ -828,17 +1064,96 @@ void CinemaUIApp::renderCRMView() {
         sf::Color(226, 232, 240)
     );
 
-    if (crmSearchInput) crmSearchInput->draw(window);
-    if (crmTierDropdown) crmTierDropdown->draw(window);
-    if (crmDateRangeInput) crmDateRangeInput->draw(window);
-    if (btnCrmSearch) btnCrmSearch->draw(window);
-    if (btnCrmRefresh) btnCrmRefresh->draw(window);
+    if (crmSubTab == 0) {
+        // Sub-tab 0: Auto-filter (Search + Tier Dropdown + Đặt lại lọc, NO "Áp dụng" button)
+        if (crmSearchInput) crmSearchInput->draw(window);
+        if (crmTierDropdown) crmTierDropdown->draw(window);
+        if (btnCrmRefresh) btnCrmRefresh->draw(window);
+    } else {
+        // Sub-tab 1: Row 1 — Search + Type Dropdown + Từ ngày / Đến ngày + Áp dụng + Đặt lại lọc
+        if (crmSearchInput) crmSearchInput->draw(window);
+        if (crmTierDropdown) crmTierDropdown->draw(window);
+
+        drawTxt("Từ:", startX + 648.f, 312.f, 14, sf::Color(71, 85, 105), true);
+        if (crmFromDateInput) crmFromDateInput->draw(window);
+        // Calendar trigger button inside right side of Từ ngày
+        float cal1X = startX + 682.f + 176.f - 32.f;
+        RoundedRectRenderer::render(window, sf::Vector2f(cal1X, 306.f), sf::Vector2f(28.f, 32.f), 6.f,
+            crmCalPickerTarget == 1 ? sf::Color(224, 242, 254) : sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
+        // Simple geometric calendar icon
+        sf::RectangleShape ic1(sf::Vector2f(14.f, 12.f));
+        ic1.setPosition(cal1X + 7.f, 317.f);
+        ic1.setFillColor(sf::Color::Transparent);
+        ic1.setOutlineThickness(1.4f);
+        ic1.setOutlineColor(sf::Color(2, 132, 199));
+        window.draw(ic1);
+        sf::RectangleShape ic1Top(sf::Vector2f(14.f, 3.5f));
+        ic1Top.setPosition(cal1X + 7.f, 317.f);
+        ic1Top.setFillColor(sf::Color(2, 132, 199));
+        window.draw(ic1Top);
+
+        drawTxt("Đến:", startX + 868.f, 312.f, 14, sf::Color(71, 85, 105), true);
+        if (crmToDateInput) crmToDateInput->draw(window);
+        float cal2X = startX + 912.f + 176.f - 32.f;
+        RoundedRectRenderer::render(window, sf::Vector2f(cal2X, 306.f), sf::Vector2f(28.f, 32.f), 6.f,
+            crmCalPickerTarget == 2 ? sf::Color(224, 242, 254) : sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
+        sf::RectangleShape ic2(sf::Vector2f(14.f, 12.f));
+        ic2.setPosition(cal2X + 7.f, 317.f);
+        ic2.setFillColor(sf::Color::Transparent);
+        ic2.setOutlineThickness(1.4f);
+        ic2.setOutlineColor(sf::Color(2, 132, 199));
+        window.draw(ic2);
+        sf::RectangleShape ic2Top(sf::Vector2f(14.f, 3.5f));
+        ic2Top.setPosition(cal2X + 7.f, 317.f);
+        ic2Top.setFillColor(sf::Color(2, 132, 199));
+        window.draw(ic2Top);
+
+        if (btnCrmSearch) btnCrmSearch->draw(window);
+        if (btnCrmRefresh) btnCrmRefresh->draw(window);
+
+        // Row 2 — Date Presets + Validation Error / Draft Pending Notice
+        float presetY = 352.f;
+        drawTxt("Khoảng thời gian:", startX + 16.f, presetY + 7.f, 13, sf::Color(71, 85, 105), true);
+
+        const char* presetLabels[5] = {"Tất cả", "Hôm nay", "7 ngày", "30 ngày", "Tháng này"};
+        const float presetWidths[5] = {80.f, 94.f, 80.f, 88.f, 106.f};
+        float px = startX + 150.f;
+        for (int p = 0; p < 5; ++p) {
+            bool activeP = (crmHistDraftDatePreset == p);
+            RoundedRectRenderer::render(
+                window,
+                sf::Vector2f(px, presetY),
+                sf::Vector2f(presetWidths[p], 32.f),
+                8.f,
+                activeP ? sf::Color(2, 132, 199) : sf::Color(248, 250, 252),
+                1.f,
+                activeP ? sf::Color(2, 132, 199) : sf::Color(203, 213, 225)
+            );
+            drawCenteredTxt(presetLabels[p], px + presetWidths[p] * 0.5f, presetY + 16.f, 13,
+                activeP ? sf::Color::White : sf::Color(51, 65, 85), true);
+            px += presetWidths[p] + 8.f;
+        }
+
+        if (!crmHistDateError.empty()) {
+            drawRightTxt(crmHistDateError, startX + contentW - 16.f, presetY + 7.f, 13, sf::Color(220, 38, 38), true);
+        } else {
+            std::string curQ = crmSearchInput ? crmSearchInput->getText() : "";
+            int curT = crmTierDropdown ? crmTierDropdown->getSelectedIndex() : 0;
+            std::string curF = crmFromDateInput ? crmFromDateInput->getText() : "";
+            std::string curTo = crmToDateInput ? crmToDateInput->getText() : "";
+            bool hasDraftChanges = (curQ != crmHistAppliedQuery || curT != crmHistAppliedTypeIdx ||
+                                    curF != crmHistAppliedFromDate || curTo != crmHistAppliedToDate);
+            if (hasDraftChanges) {
+                drawRightTxt("Có thay đổi bộ lọc chưa áp dụng — nhấn \"Áp dụng\" để lọc", startX + contentW - 16.f, presetY + 7.f, 13, sf::Color(180, 83, 9), true);
+            }
+        }
+    }
 
     // ==========================================
-    // 6. MAIN DATA TABLE CARD (y = 428.f, h = 528.f)
+    // 6. MAIN DATA TABLE CARD
     // ==========================================
-    float tableCardY = 428.f;
-    float tableCardH = 528.f;
+    float tableCardY = (crmSubTab == 1) ? 404.f : 364.f;
+    float tableCardH = 946.f - tableCardY;
     RoundedRectRenderer::render(
         window,
         sf::Vector2f(startX, tableCardY),
@@ -849,90 +1164,53 @@ void CinemaUIApp::renderCRMView() {
         sf::Color(226, 232, 240)
     );
 
-    std::string q = crmSearchInput ? crmSearchInput->getText() : "";
-    std::transform(q.begin(), q.end(), q.begin(), ::tolower);
-    int filterIdx = crmTierDropdown ? crmTierDropdown->getSelectedIndex() : 0;
-
     if (crmSubTab == 1) {
-        // Parse date filter range
-        std::string rawRange = crmDateRangeInput ? crmDateRangeInput->getText() : "";
-        std::string fromNorm = "", toNorm = "";
-        size_t dashPos = rawRange.find('-');
-        if (dashPos != std::string::npos) {
-            std::string fromPart = rawRange.substr(0, dashPos);
-            std::string toPart = rawRange.substr(dashPos + 1);
-            auto trimS = [](std::string& s) {
-                s.erase(0, s.find_first_not_of(" \t\r\n"));
-                if (!s.empty()) s.erase(s.find_last_not_of(" \t\r\n") + 1);
-            };
-            trimS(fromPart);
-            trimS(toPart);
-            fromNorm = DateFormat::normalizeDate(fromPart);
-            toNorm = DateFormat::normalizeDate(toPart);
-        }
+        // Filter strictly by APPLIED filter state
+        std::string q = crmHistAppliedQuery;
+        std::transform(q.begin(), q.end(), q.begin(), ::tolower);
+        int filterIdx = crmHistAppliedTypeIdx;
 
-        // Filter points transaction history
-        std::vector<CrmPointHistoryRecord> filteredHist;
-        for (const auto& r : crmPointHistoryList) {
+        int fromKey = crmHistAppliedFromDate.empty() ? 0 : DateFormat::dateKey(crmHistAppliedFromDate);
+        int toKey = crmHistAppliedToDate.empty() ? 0 : DateFormat::dateKey(crmHistAppliedToDate);
+
+        std::vector<int> filteredHistIndices;
+        for (size_t idx = 0; idx < crmPointHistoryList.size(); ++idx) {
+            const auto& r = crmPointHistoryList[idx];
             if (filterIdx == 1 && r.loaiGiaoDich != "TichDiem") continue;
             if (filterIdx == 2 && r.loaiGiaoDich != "DoiDiem") continue;
 
-            if (!fromNorm.empty() && !toNorm.empty() && !r.thoiGian.empty()) {
+            if ((fromKey > 0 || toKey > 0) && !r.thoiGian.empty()) {
                 std::string recDatePart = r.thoiGian;
                 size_t sp = recDatePart.find(' ');
                 if (sp != std::string::npos) recDatePart = recDatePart.substr(0, sp);
-                std::string normRecDate = DateFormat::normalizeDate(recDatePart);
-                if (!normRecDate.empty()) {
-                    if (normRecDate < fromNorm || normRecDate > toNorm) continue;
+                int rKey = DateFormat::dateKey(recDatePart);
+                if (rKey > 0) {
+                    if (fromKey > 0 && rKey < fromKey) continue;
+                    if (toKey > 0 && rKey > toKey) continue;
                 }
             }
 
             if (!q.empty()) {
-                std::string hay = r.maGiaoDich + " " + r.maKhachHang + " " + r.hoTen + " " + r.aliasTag + " " + r.soDienThoai + " " + r.noiDung;
+                std::string hay = r.maGiaoDich + " " + r.maKhachHang + " " + r.hoTen + " " + r.soDienThoai + " " + r.noiDung;
                 std::transform(hay.begin(), hay.end(), hay.begin(), ::tolower);
                 if (hay.find(q) == std::string::npos) continue;
             }
-            filteredHist.push_back(r);
+            filteredHistIndices.push_back(static_cast<int>(idx));
         }
 
-        int rowsPerPage = 8;
-        int totalPages = std::max(1, static_cast<int>((filteredHist.size() + rowsPerPage - 1) / rowsPerPage));
+        int rowsPerPage = 7;
+        int totalPages = std::max(1, static_cast<int>((filteredHistIndices.size() + rowsPerPage - 1) / rowsPerPage));
         if (crmCurrentPage >= totalPages) crmCurrentPage = totalPages - 1;
         if (crmCurrentPage < 0) crmCurrentPage = 0;
 
         int startIdx = crmCurrentPage * rowsPerPage;
-        int endIdx = std::min(startIdx + rowsPerPage, static_cast<int>(filteredHist.size()));
-        int shownCount = endIdx - startIdx;
+        int endIdx = std::min(startIdx + rowsPerPage, static_cast<int>(filteredHistIndices.size()));
 
-        // Top Title Row inside Table Card
-        drawTxt("CHI TIẾT NHẬT KÝ ĐIỂM THÀNH VIÊN", startX + 20.f, tableCardY + 14.f, 12.5, sf::Color(15, 23, 42), true);
+        // Table Title (no small hint text on the right)
+        drawTxt("NHẬT KÝ GIAO DỊCH ĐIỂM THÀNH VIÊN", startX + 20.f, tableCardY + 13.f, 16, sf::Color(15, 23, 42), true);
 
-        std::string badgeStr = std::to_string(shownCount) + " hiển thị";
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(startX + 286.f, tableCardY + 12.f),
-            sf::Vector2f(70.f, 22.f),
-            6.f,
-            sf::Color(224, 242, 254)
-        );
-        drawCenteredTxt(badgeStr, startX + 286.f + 35.f, tableCardY + 23.f, 10, sf::Color(2, 132, 199), true);
-
-        // Right Legend inside Table Card Header
-        sf::CircleShape legGreen(4.f);
-        legGreen.setFillColor(sf::Color(16, 185, 129));
-        legGreen.setPosition(startX + contentW - 292.f, tableCardY + 19.f);
-        window.draw(legGreen);
-        drawTxt("Tích lũy vé & combo", startX + contentW - 280.f, tableCardY + 15.f, 11, sf::Color(100, 116, 139));
-
-        sf::CircleShape legRed(4.f);
-        legRed.setFillColor(sf::Color(244, 63, 94));
-        legRed.setPosition(startX + contentW - 140.f, tableCardY + 19.f);
-        window.draw(legRed);
-        drawTxt("Đổi vé & voucher", startX + contentW - 128.f, tableCardY + 15.f, 11, sf::Color(100, 116, 139));
-
-        // Column Header Row (y = 468.f, h = 38.f)
-        float thY = tableCardY + 40.f;
-        float thH = 38.f;
+        float thY = tableCardY + 44.f;
+        float thH = 42.f;
         sf::RectangleShape thBg(sf::Vector2f(contentW - 2.f, thH));
         thBg.setPosition(startX + 1.f, thY);
         thBg.setFillColor(sf::Color(248, 250, 252));
@@ -948,132 +1226,187 @@ void CinemaUIApp::renderCRMView() {
         thBotLine.setFillColor(sf::Color(226, 232, 240));
         window.draw(thBotLine);
 
-        // Column X positions matching mockup layout cleanly
-        float col0X = startX + 24.f;   // MÃ GD
-        float col1X = startX + 108.f;  // KHÁCH HÀNG
-        float col2X = startX + 388.f;  // SỐ ĐIỆN THOẠI (width 130)
-        float col3X = startX + 548.f;  // LOẠI GIAO DỊCH (width 120)
-        float col4X = startX + 706.f;  // SỐ ĐIỂM (width 115, right edge col4X + 115)
-        float col5X = startX + 855.f;  // NỘI DUNG
-        float col6Right = startX + contentW - 24.f; // THỜI GIAN right-aligned
+        float col0X = startX + 20.f;      // MÃ GD
+        float col1X = startX + 132.f;     // KHÁCH HÀNG (clean name only, no duplicate aliasTag)
+        float col2X = startX + 344.f;     // SỐ ĐIỆN THOẠI
+        float col3X = startX + 498.f;     // LOẠI GIAO DỊCH
+        float col4Right = startX + 768.f; // SỐ ĐIỂM (right-aligned, single line)
+        float col5X = startX + 794.f;     // NỘI DUNG
+        float col6Right = startX + contentW - 20.f; // THỜI GIAN
 
-        drawTxt("MÃ", col0X, thY + 5.f, 10.5, sf::Color(100, 116, 139), true);
-        drawTxt("GD", col0X, thY + 20.f, 10.5, sf::Color(100, 116, 139), true);
+        drawTxt("MÃ GD", col0X, thY + 12.f, 13, sf::Color(71, 85, 105), true);
+        drawTxt("KHÁCH HÀNG", col1X, thY + 12.f, 13, sf::Color(71, 85, 105), true);
+        drawTxt("SỐ ĐIỆN THOẠI", col2X, thY + 12.f, 13, sf::Color(71, 85, 105), true);
+        drawTxt("LOẠI GIAO DỊCH", col3X, thY + 12.f, 13, sf::Color(71, 85, 105), true);
+        drawRightTxt("SỐ ĐIỂM", col4Right, thY + 12.f, 13, sf::Color(71, 85, 105), true);
+        drawTxt("NỘI DUNG", col5X, thY + 12.f, 13, sf::Color(71, 85, 105), true);
+        drawRightTxt("THỜI GIAN", col6Right, thY + 12.f, 13, sf::Color(71, 85, 105), true);
 
-        drawTxt("KHÁCH HÀNG", col1X, thY + 12.f, 10.5, sf::Color(100, 116, 139), true);
-
-        drawTxt("SỐ ĐIỆN", col2X + 20.f, thY + 5.f, 10.5, sf::Color(100, 116, 139), true);
-        drawTxt("THOẠI", col2X + 20.f, thY + 20.f, 10.5, sf::Color(100, 116, 139), true);
-
-        drawTxt("LOẠI GIAO", col3X + 12.f, thY + 5.f, 10.5, sf::Color(100, 116, 139), true);
-        drawTxt("DỊCH", col3X + 12.f, thY + 20.f, 10.5, sf::Color(100, 116, 139), true);
-
-        drawRightTxt("SỐ ĐIỂM", col4X + 110.f, thY + 12.f, 10.5, sf::Color(100, 116, 139), true);
-        drawTxt("NỘI DUNG", col5X, thY + 12.f, 10.5, sf::Color(100, 116, 139), true);
-        drawRightTxt("THỜI GIAN", col6Right, thY + 12.f, 10.5, sf::Color(100, 116, 139), true);
-
-        // Render Data Rows (9 rows, height 44.f each: 506.f to 902.f, perfectly clear of footer at 916.f)
         float rowStartY = thY + thH;
-        float rowH = 44.f;
+        float rowH = 52.f;
+        sf::Vector2f mPos = window.mapPixelToCoords(sf::Mouse::getPosition(window));
+
+        if (filteredHistIndices.empty()) {
+            drawCenteredTxt("Không có giao dịch điểm nào phù hợp với bộ lọc hiện tại.", startX + contentW * 0.5f, rowStartY + 140.f, 15, sf::Color(100, 116, 139));
+        }
 
         for (int i = startIdx; i < endIdx; ++i) {
-            const auto& r = filteredHist[i];
+            int realIdx = filteredHistIndices[i];
+            const auto& r = crmPointHistoryList[realIdx];
             float ry = rowStartY + static_cast<float>(i - startIdx) * rowH;
+            bool isHov = (crmCalPickerTarget == 0 && mPos.x >= startX + 4.f && mPos.x <= startX + contentW - 4.f && mPos.y >= ry && mPos.y < ry + rowH);
+            bool isSel = (crmSelectedHistIdx == realIdx && crmShowDetailModal);
+
+            if (isSel || isHov) {
+                sf::RectangleShape rowHi(sf::Vector2f(contentW - 4.f, rowH - 1.f));
+                rowHi.setPosition(startX + 2.f, ry);
+                rowHi.setFillColor(isSel ? sf::Color(240, 249, 255) : sf::Color(248, 250, 252));
+                window.draw(rowHi);
+            }
 
             sf::RectangleShape rLine(sf::Vector2f(contentW - 40.f, 1.f));
-            rLine.setPosition(startX + 20.f, ry + rowH);
+            rLine.setPosition(startX + 20.f, ry + rowH - 1.f);
             rLine.setFillColor(sf::Color(241, 245, 249));
             window.draw(rLine);
 
-            // 1. MÃ GD
-            drawTxt(r.maGiaoDich, col0X, ry + 13.f, 11.5, sf::Color(2, 132, 199), true);
+            float midY = ry + rowH * 0.5f;
 
-            // 2. KHÁCH HÀNG (Bold Name + Gray Alias Tag)
-            sf::Text tName;
-            tName.setFont(Theme::FontPrimary);
-            tName.setCharacterSize(12);
-            tName.setStyle(sf::Text::Bold);
-            tName.setFillColor(sf::Color(15, 23, 42));
-            tName.setString(toSfString(r.hoTen));
-            sf::FloatRect nb = tName.getLocalBounds();
+            drawTxt(r.maGiaoDich, col0X, midY - 10.f, 14, sf::Color(2, 132, 199), true);
+            // Customer name only (removed duplicate "(U03)" aliasTag)
+            drawTxt(r.hoTen, col1X, midY - 10.f, 14, sf::Color(15, 23, 42), true);
+            drawTxt(r.soDienThoai.empty() ? "—" : r.soDienThoai, col2X, midY - 10.f, 14, sf::Color(51, 65, 85));
 
-            tName.setPosition(std::round(col1X), std::round(ry + 13.f));
-            window.draw(tName);
-            drawTxt(r.aliasTag, col1X + nb.width + 6.f, ry + 13.f, 11.5, sf::Color(148, 163, 184));
-
-            // 3. SỐ ĐIỆN THOẠI
-            drawTxt(r.soDienThoai, col2X + 16.f, ry + 13.f, 11.5, sf::Color(71, 85, 105));
-
-            // 4. LOẠI GIAO DỊCH Sticker Pill (+ Tích điểm / - Đổi điểm)
             bool isRedeem = (r.loaiGiaoDich == "DoiDiem");
             sf::Color pFill = isRedeem ? sf::Color(255, 241, 242) : sf::Color(220, 252, 231);
-            sf::Color pTxt  = isRedeem ? sf::Color(225, 29, 72)   : sf::Color(5, 150, 105);
+            sf::Color pTxt  = isRedeem ? sf::Color(190, 18, 60)   : sf::Color(4, 120, 87);
             std::string pLabel = isRedeem ? "- Đổi điểm" : "+ Tích điểm";
 
-            RoundedRectRenderer::render(
-                window,
-                sf::Vector2f(col3X + 8.f, ry + 10.f),
-                sf::Vector2f(96.f, 24.f),
-                12.f,
-                pFill
-            );
-            drawCenteredTxt(pLabel, col3X + 8.f + 48.f, ry + 22.f, 10.5, pTxt, true);
+            RoundedRectRenderer::render(window, sf::Vector2f(col3X, midY - 14.f), sf::Vector2f(116.f, 28.f), 14.f, pFill);
+            drawCenteredTxt(pLabel, col3X + 58.f, midY, 13, pTxt, true);
 
-            // 5. SỐ ĐIỂM (Right-aligned in column)
-            std::string ptsValStr = (isRedeem ? "-" : "+") + formatCommaNumber(r.soDiem);
-            if (r.soDiem >= 1000) {
-                drawRightTxt(ptsValStr, col4X + 110.f, ry + 6.f, 12, pTxt, true);
-                drawRightTxt("điểm", col4X + 110.f, ry + 22.f, 11, sf::Color(148, 163, 184));
-            } else {
-                drawRightTxt("điểm", col4X + 110.f, ry + 13.f, 11.5, sf::Color(148, 163, 184));
-                drawRightTxt(ptsValStr, col4X + 76.f, ry + 13.f, 12, pTxt, true);
-            }
+            std::string ptsStr = (isRedeem ? "-" : "+") + formatDotNumber(r.soDiem) + " điểm";
+            drawRightTxt(ptsStr, col4Right, midY - 10.f, 14, pTxt, true);
 
-            // 6. NỘI DUNG (Wraps to 2 lines cleanly if > 34 chars)
-            sf::String sfNd = toSfString(r.noiDung);
-            bool boldContent = isRedeem && (r.maGiaoDich == "GD04" || r.maGiaoDich == "GD05");
-            sf::Color ndCol = boldContent ? sf::Color(30, 41, 59) : sf::Color(71, 85, 105);
-            if (sfNd.getSize() > 34) {
-                size_t splitPos = r.noiDung.rfind(' ', 44);
-                if (splitPos == std::string::npos || splitPos < 15) splitPos = r.noiDung.find(' ', 25);
-                if (splitPos != std::string::npos) {
-                    drawTxt(r.noiDung.substr(0, splitPos), col5X, ry + 6.f, 11.5, ndCol, boldContent);
-                    drawTxt(r.noiDung.substr(splitPos + 1), col5X, ry + 22.f, 11.5, ndCol, boldContent);
-                } else {
-                    drawTxt(r.noiDung, col5X, ry + 13.f, 11.5, ndCol, boldContent);
+            float maxNdW = (col6Right - 160.f) - col5X;
+            sf::Text ndTxt(toSfString(r.noiDung), Theme::FontPrimary, Theme::scaleFont(14));
+            ndTxt.setFillColor(sf::Color(30, 41, 59));
+            sf::String fitNd = toSfString(r.noiDung);
+            if (ndTxt.getLocalBounds().width > maxNdW) {
+                while (fitNd.getSize() > 1) {
+                    fitNd.erase(fitNd.getSize() - 1, 1);
+                    ndTxt.setString(fitNd + sf::String("..."));
+                    if (ndTxt.getLocalBounds().width <= maxNdW) break;
                 }
-            } else {
-                drawTxt(r.noiDung, col5X, ry + 13.f, 11.5, ndCol, boldContent);
             }
+            ndTxt.setPosition(std::round(col5X), std::round(midY - 10.f));
+            window.draw(ndTxt);
 
-            // 7. THỜI GIAN (Date on line 1, Time on line 2, right-aligned)
-            std::string datePart = r.thoiGian;
-            std::string timePart = "";
-            size_t spPos = r.thoiGian.find(' ');
-            if (spPos != std::string::npos) {
-                datePart = r.thoiGian.substr(0, spPos);
-                timePart = r.thoiGian.substr(spPos + 1);
-                if (timePart.size() > 5) timePart = timePart.substr(0, 5);
-            }
-            drawRightTxt(datePart, col6Right, ry + 6.f, 11, sf::Color(100, 116, 139));
-            drawRightTxt(timePart, col6Right, ry + 22.f, 11, sf::Color(148, 163, 184));
+            std::string dispTime = r.thoiGian;
+            if (dispTime.size() > 16) dispTime = dispTime.substr(0, 16);
+            drawRightTxt(dispTime, col6Right, midY - 10.f, 14, sf::Color(71, 85, 105));
         }
 
-        // Subtle pagination footer if multiple pages exist
-        if (totalPages > 1) {
-            sf::RectangleShape footLine(sf::Vector2f(contentW - 40.f, 1.f));
-            footLine.setPosition(startX + 20.f, 902.f);
-            footLine.setFillColor(sf::Color(226, 232, 240));
-            window.draw(footLine);
+        sf::RectangleShape footLine(sf::Vector2f(contentW - 40.f, 1.f));
+        footLine.setPosition(startX + 20.f, 892.f);
+        footLine.setFillColor(sf::Color(226, 232, 240));
+        window.draw(footLine);
 
-            drawTxt("Trang " + std::to_string(crmCurrentPage + 1) + " / " + std::to_string(totalPages) + " (Tổng " + std::to_string(filteredHist.size()) + " giao dịch điểm)", startX + 24.f, 920.f, 11, sf::Color(100, 116, 139));
+        drawTxt("Trang " + std::to_string(crmCurrentPage + 1) + " / " + std::to_string(totalPages) +
+                "  •  Tổng " + formatDotNumber(static_cast<long long>(filteredHistIndices.size())) + " giao dịch",
+                startX + 20.f, 908.f, 14, sf::Color(100, 116, 139));
+        if (totalPages > 1) {
             if (btnCrmPrevPage) btnCrmPrevPage->draw(window);
             if (btnCrmNextPage) btnCrmNextPage->draw(window);
         }
+
+        // Interactive Calendar Date Picker Popup (rendered on top of table)
+        if (crmCalPickerTarget == 1 || crmCalPickerTarget == 2) {
+            float popW = 292.f;
+            float popH = 304.f;
+            float popX = (crmCalPickerTarget == 1) ? (startX + 682.f) : (startX + 912.f);
+            if (popX + popW > 1676.f) popX = 1676.f - popW;
+            float popY = 346.f;
+
+            RoundedRectRenderer::render(window, sf::Vector2f(popX, popY), sf::Vector2f(popW, popH), 12.f, sf::Color::White, 1.5f, sf::Color(148, 163, 184));
+
+            // Header: <  Tháng MM / YYYY  >
+            RoundedRectRenderer::render(window, sf::Vector2f(popX + 12.f, popY + 12.f), sf::Vector2f(30.f, 28.f), 6.f, sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
+            drawCenteredTxt("<", popX + 27.f, popY + 26.f, 14, sf::Color(51, 65, 85), true);
+
+            std::string monthHdr = "Tháng " + std::to_string(crmCalViewMonth) + " / " + std::to_string(crmCalViewYear);
+            drawCenteredTxt(monthHdr, popX + popW * 0.5f, popY + 26.f, 14, sf::Color(15, 23, 42), true);
+
+            RoundedRectRenderer::render(window, sf::Vector2f(popX + popW - 42.f, popY + 12.f), sf::Vector2f(30.f, 28.f), 6.f, sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
+            drawCenteredTxt(">", popX + popW - 27.f, popY + 26.f, 14, sf::Color(51, 65, 85), true);
+
+            // Day of week header
+            const char* dowLabels[7] = {"T2", "T3", "T4", "T5", "T6", "T7", "CN"};
+            float gridX = popX + 12.f;
+            float cellW = 38.f;
+            for (int c = 0; c < 7; ++c) {
+                drawCenteredTxt(dowLabels[c], gridX + static_cast<float>(c) * cellW + cellW * 0.5f, popY + 58.f, 12, sf::Color(100, 116, 139), true);
+            }
+
+            // Compute days grid
+            std::tm firstDay{};
+            firstDay.tm_year = crmCalViewYear - 1900;
+            firstDay.tm_mon = crmCalViewMonth - 1;
+            firstDay.tm_mday = 1;
+            firstDay.tm_hour = 12;
+            std::mktime(&firstDay);
+            int mondayOffset = (firstDay.tm_wday + 6) % 7;
+            int totalDays = crmDaysInMonth(crmCalViewMonth, crmCalViewYear);
+
+            int td = 1, tmM = 1, ty = 2026;
+            crmGetLocalToday(td, tmM, ty);
+            int selD = 0, selM = 0, selY = 0;
+            std::string curVal = (crmCalPickerTarget == 1 && crmFromDateInput) ? crmFromDateInput->getText()
+                               : (crmCalPickerTarget == 2 && crmToDateInput) ? crmToDateInput->getText() : "";
+            crmParseStrictDMY(curVal, selD, selM, selY);
+
+            float gridY = popY + 78.f;
+            float cellH = 30.f;
+            for (int d = 1; d <= totalDays; ++d) {
+                int slot = mondayOffset + (d - 1);
+                int row = slot / 7;
+                int col = slot % 7;
+                float cx = gridX + static_cast<float>(col) * cellW;
+                float cy = gridY + static_cast<float>(row) * cellH;
+
+                bool isSelDay = (d == selD && crmCalViewMonth == selM && crmCalViewYear == selY);
+                bool isToday = (d == td && crmCalViewMonth == tmM && crmCalViewYear == ty);
+                bool isHoverDay = (mPos.x >= cx && mPos.x <= cx + cellW && mPos.y >= cy && mPos.y <= cy + cellH);
+
+                if (isSelDay) {
+                    RoundedRectRenderer::render(window, sf::Vector2f(cx + 3.f, cy + 2.f), sf::Vector2f(cellW - 6.f, cellH - 4.f), 6.f, sf::Color(2, 132, 199));
+                } else if (isToday) {
+                    RoundedRectRenderer::render(window, sf::Vector2f(cx + 3.f, cy + 2.f), sf::Vector2f(cellW - 6.f, cellH - 4.f), 6.f, sf::Color(240, 249, 255), 1.f, sf::Color(2, 132, 199));
+                } else if (isHoverDay) {
+                    RoundedRectRenderer::render(window, sf::Vector2f(cx + 3.f, cy + 2.f), sf::Vector2f(cellW - 6.f, cellH - 4.f), 6.f, sf::Color(241, 245, 249));
+                }
+                drawCenteredTxt(std::to_string(d), cx + cellW * 0.5f, cy + cellH * 0.5f, 13,
+                    isSelDay ? sf::Color::White : (isToday ? sf::Color(2, 132, 199) : sf::Color(15, 23, 42)), isSelDay || isToday);
+            }
+
+            // Footer: Hôm nay | Xóa | Đóng
+            float fY = popY + popH - 38.f;
+            RoundedRectRenderer::render(window, sf::Vector2f(popX + 12.f, fY), sf::Vector2f(82.f, 28.f), 6.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
+            drawCenteredTxt("Hôm nay", popX + 53.f, fY + 14.f, 12, sf::Color(2, 132, 199), true);
+
+            RoundedRectRenderer::render(window, sf::Vector2f(popX + 102.f, fY), sf::Vector2f(60.f, 28.f), 6.f, sf::Color(248, 250, 252), 1.f, sf::Color(203, 213, 225));
+            drawCenteredTxt("Xóa", popX + 132.f, fY + 14.f, 12, sf::Color(71, 85, 105), true);
+
+            RoundedRectRenderer::render(window, sf::Vector2f(popX + popW - 76.f, fY), sf::Vector2f(64.f, 28.f), 6.f, sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
+            drawCenteredTxt("Đóng", popX + popW - 44.f, fY + 14.f, 12, sf::Color(51, 65, 85), true);
+        }
     } else {
         // ==========================================
-        // SUB-TAB 0: QUẢN LÝ KHÁCH HÀNG (Directory & Tích/Đổi Điểm)
+        // SUB-TAB 0: QUẢN LÝ KHÁCH HÀNG (Auto-filter with debounced search, ~20% larger typography)
         // ==========================================
+        std::string q = crmCustAppliedQuery;
+        std::transform(q.begin(), q.end(), q.begin(), ::tolower);
+        int filterIdx = crmTierDropdown ? crmTierDropdown->getSelectedIndex() : 0;
+
         std::vector<Customer> filteredCust;
         for (const auto& c : customerList) {
             std::string h = c.getHangThanhVien();
@@ -1088,30 +1421,32 @@ void CinemaUIApp::renderCRMView() {
             filteredCust.push_back(c);
         }
 
-        drawTxt("DANH SÁCH HỒ SƠ KHÁCH HÀNG THÀNH VIÊN", startX + 20.f, tableCardY + 14.f, 12.5, sf::Color(15, 23, 42), true);
-        RoundedRectRenderer::render(window, sf::Vector2f(startX + 315.f, tableCardY + 12.f), sf::Vector2f(84.f, 22.f), 6.f, sf::Color(224, 242, 254));
-        drawCenteredTxt(std::to_string(filteredCust.size()) + " hội viên", startX + 315.f + 42.f, tableCardY + 23.f, 10, sf::Color(2, 132, 199), true);
+        drawTxt("DANH SÁCH HỒ SƠ KHÁCH HÀNG THÀNH VIÊN", startX + 20.f, tableCardY + 14.f, 16, sf::Color(15, 23, 42), true);
 
-        float thY = tableCardY + 44.f;
-        float thH = 42.f;
+        float thY = tableCardY + 46.f;
+        float thH = 44.f;
         sf::RectangleShape thBg(sf::Vector2f(contentW - 2.f, thH));
         thBg.setPosition(startX + 1.f, thY);
         thBg.setFillColor(sf::Color(248, 250, 252));
         window.draw(thBg);
+
+        sf::RectangleShape thTop(sf::Vector2f(contentW - 2.f, 1.f));
+        thTop.setPosition(startX + 1.f, thY);
+        thTop.setFillColor(sf::Color(226, 232, 240));
+        window.draw(thTop);
 
         sf::RectangleShape thBot(sf::Vector2f(contentW - 2.f, 1.f));
         thBot.setPosition(startX + 1.f, thY + thH);
         thBot.setFillColor(sf::Color(226, 232, 240));
         window.draw(thBot);
 
-        drawTxt("MÃ KH", startX + 24.f, thY + 13.f, 11, sf::Color(100, 116, 139), true);
-        drawTxt("HỌ VÀ TÊN", startX + 120.f, thY + 13.f, 11, sf::Color(100, 116, 139), true);
-        drawTxt("SỐ ĐIỆN THOẠI", startX + 350.f, thY + 13.f, 11, sf::Color(100, 116, 139), true);
-        drawTxt("EMAIL", startX + 510.f, thY + 13.f, 11, sf::Color(100, 116, 139), true);
-        drawCenteredTxt("HẠNG THẺ", startX + 790.f, thY + 21.f, 11, sf::Color(100, 116, 139), true);
-        drawCenteredTxt("ĐIỂM HIỆN CÓ", startX + 955.f, thY + 21.f, 11, sf::Color(100, 116, 139), true);
-        drawRightTxt("TỔNG CHI TIÊU", startX + 1190.f, thY + 13.f, 11, sf::Color(100, 116, 139), true);
-        drawCenteredTxt("THAO TÁC ĐIỂM", startX + 1315.f, thY + 21.f, 11, sf::Color(100, 116, 139), true);
+        drawTxt("MÃ KH", startX + 24.f, thY + 13.f, 14, sf::Color(71, 85, 105), true);
+        drawTxt("HỌ VÀ TÊN", startX + 128.f, thY + 13.f, 14, sf::Color(71, 85, 105), true);
+        drawTxt("SỐ ĐIỆN THOẠI", startX + 382.f, thY + 13.f, 14, sf::Color(71, 85, 105), true);
+        drawTxt("EMAIL", startX + 556.f, thY + 13.f, 14, sf::Color(71, 85, 105), true);
+        drawCenteredTxt("HẠNG THẺ", startX + 872.f, thY + 22.f, 14, sf::Color(71, 85, 105), true);
+        drawRightTxt("ĐIỂM HIỆN CÓ", startX + 1126.f, thY + 13.f, 14, sf::Color(71, 85, 105), true);
+        drawRightTxt("TỔNG CHI TIÊU", startX + contentW - 24.f, thY + 13.f, 14, sf::Color(71, 85, 105), true);
 
         int rowsPerPage = 8;
         int totalPages = std::max(1, static_cast<int>((filteredCust.size() + rowsPerPage - 1) / rowsPerPage));
@@ -1122,21 +1457,26 @@ void CinemaUIApp::renderCRMView() {
         int endIdx = std::min(startIdx + rowsPerPage, static_cast<int>(filteredCust.size()));
 
         float rowStartY = thY + thH;
-        float rowH = 46.f;
+        float rowH = 54.f;
+
+        if (filteredCust.empty()) {
+            drawCenteredTxt("Không tìm thấy khách hàng nào phù hợp.", startX + contentW * 0.5f, rowStartY + 150.f, 16, sf::Color(100, 116, 139));
+        }
 
         for (int i = startIdx; i < endIdx; ++i) {
             const auto& c = filteredCust[i];
             float ry = rowStartY + static_cast<float>(i - startIdx) * rowH;
+            float midY = ry + rowH * 0.5f;
 
             sf::RectangleShape rLine(sf::Vector2f(contentW - 40.f, 1.f));
-            rLine.setPosition(startX + 20.f, ry + rowH);
+            rLine.setPosition(startX + 20.f, ry + rowH - 1.f);
             rLine.setFillColor(sf::Color(241, 245, 249));
             window.draw(rLine);
 
-            drawTxt(c.getMaKH(), startX + 24.f, ry + 15.f, 11.5, sf::Color(2, 132, 199), true);
-            drawTxt(c.getHoTen(), startX + 120.f, ry + 15.f, 12, sf::Color(15, 23, 42), true);
-            drawTxt(c.getSoDienThoai(), startX + 350.f, ry + 15.f, 11.5, sf::Color(71, 85, 105));
-            drawTxt(c.getEmail().empty() ? "—" : c.getEmail(), startX + 510.f, ry + 15.f, 11.5, sf::Color(100, 116, 139));
+            drawTxt(c.getMaKH(), startX + 24.f, midY - 10.f, 15, sf::Color(2, 132, 199), true);
+            drawTxt(c.getHoTen(), startX + 128.f, midY - 10.f, 15, sf::Color(15, 23, 42), true);
+            drawTxt(c.getSoDienThoai(), startX + 382.f, midY - 10.f, 15, sf::Color(51, 65, 85));
+            drawTxt(c.getEmail().empty() ? "—" : c.getEmail(), startX + 556.f, midY - 10.f, 15, sf::Color(100, 116, 139));
 
             std::string h = c.getHangThanhVien();
             std::string hLabel = "Hạng Thường";
@@ -1151,36 +1491,116 @@ void CinemaUIApp::renderCRMView() {
                 hBg = sf::Color(224, 242, 254);
                 hFg = sf::Color(2, 132, 199);
             }
-            RoundedRectRenderer::render(window, sf::Vector2f(startX + 735.f, ry + 11.f), sf::Vector2f(110.f, 24.f), 12.f, hBg);
-            drawCenteredTxt(hLabel, startX + 790.f, ry + 23.f, 10.5, hFg, true);
+            RoundedRectRenderer::render(window, sf::Vector2f(startX + 802.f, midY - 15.f), sf::Vector2f(140.f, 30.f), 15.f, hBg);
+            drawCenteredTxt(hLabel, startX + 872.f, midY, 13, hFg, true);
 
-            drawCenteredTxt(formatCommaNumber(c.getDiemTichLuy()) + " điểm", startX + 955.f, ry + 23.f, 12, sf::Color(5, 150, 105), true);
-            drawRightTxt(formatVndCurrency(c.getTongChiTieu()), startX + 1190.f, ry + 15.f, 12, sf::Color(15, 23, 42), true);
-
-            // Quick Action Pill Buttons: [+100đ] and [-100đ] connected to Customer::tichDiem & Customer::doiDiem
-            RoundedRectRenderer::render(window, sf::Vector2f(startX + 1230.f, ry + 10.f), sf::Vector2f(78.f, 26.f), 6.f, sf::Color(220, 252, 231));
-            drawCenteredTxt("+ Tích 100đ", startX + 1269.f, ry + 23.f, 10, sf::Color(5, 150, 105), true);
-
-            RoundedRectRenderer::render(window, sf::Vector2f(startX + 1316.f, ry + 10.f), sf::Vector2f(78.f, 26.f), 6.f, sf::Color(255, 241, 242));
-            drawCenteredTxt("- Đổi 100đ", startX + 1355.f, ry + 23.f, 10, sf::Color(225, 29, 72), true);
+            drawRightTxt(formatDotNumber(c.getDiemTichLuy()) + " điểm", startX + 1126.f, midY - 10.f, 15, sf::Color(5, 150, 105), true);
+            drawRightTxt(formatVndCurrency(c.getTongChiTieu()), startX + contentW - 24.f, midY - 10.f, 15, sf::Color(15, 23, 42), true);
         }
 
-        if (totalPages > 1) {
-            sf::RectangleShape footLine(sf::Vector2f(contentW - 40.f, 1.f));
-            footLine.setPosition(startX + 20.f, 902.f);
-            footLine.setFillColor(sf::Color(226, 232, 240));
-            window.draw(footLine);
+        sf::RectangleShape footLine(sf::Vector2f(contentW - 40.f, 1.f));
+        footLine.setPosition(startX + 20.f, 892.f);
+        footLine.setFillColor(sf::Color(226, 232, 240));
+        window.draw(footLine);
 
-            drawTxt("Trang " + std::to_string(crmCurrentPage + 1) + " / " + std::to_string(totalPages) + " (Tổng " + std::to_string(filteredCust.size()) + " hội viên)", startX + 24.f, 920.f, 11, sf::Color(100, 116, 139));
+        drawTxt("Trang " + std::to_string(crmCurrentPage + 1) + " / " + std::to_string(totalPages) +
+                "  •  Tổng " + formatDotNumber(static_cast<long long>(filteredCust.size())) + " hội viên",
+                startX + 20.f, 908.f, 14, sf::Color(100, 116, 139));
+        if (totalPages > 1) {
             if (btnCrmPrevPage) btnCrmPrevPage->draw(window);
             if (btnCrmNextPage) btnCrmNextPage->draw(window);
         }
     }
 
     // ==========================================
-    // 7. MODAL DIALOG FOR ADDING NEW MEMBER
+    // 6.5 READ-ONLY MEMBER & INVOICE SUMMARY MODAL (when clicking a history row)
     // ==========================================
-    if (showCrmAddModal) {
+    if (crmShowDetailModal && crmSelectedHistIdx >= 0 && crmSelectedHistIdx < static_cast<int>(crmPointHistoryList.size())) {
+        const auto& rec = crmPointHistoryList[crmSelectedHistIdx];
+        sf::RectangleShape modalBack(sf::Vector2f(1728.f, 972.f));
+        modalBack.setFillColor(sf::Color(15, 23, 42, 145));
+        window.draw(modalBack);
+
+        float dmW = 580.f;
+        float dmH = 440.f;
+        float dmX = (1728.f - dmW) * 0.5f;
+        float dmY = (972.f - dmH) * 0.5f;
+
+        RoundedRectRenderer::render(window, sf::Vector2f(dmX, dmY), sf::Vector2f(dmW, dmH), 14.f, sf::Color::White, 1.f, sf::Color(203, 213, 225));
+        drawTxt("TÓM TẮT HỘI VIÊN & GIAO DỊCH ĐIỂM", dmX + 24.f, dmY + 18.f, 15, sf::Color(15, 23, 42), true);
+        RoundedRectRenderer::render(window, sf::Vector2f(dmX + dmW - 50.f, dmY + 14.f), sf::Vector2f(30.f, 30.f), 8.f, sf::Color(241, 245, 249), 1.f, sf::Color(226, 232, 240));
+        drawCenteredTxt("×", dmX + dmW - 35.f, dmY + 29.f, 15, sf::Color(71, 85, 105), true);
+
+        sf::RectangleShape hDiv(sf::Vector2f(dmW - 48.f, 1.f));
+        hDiv.setPosition(dmX + 24.f, dmY + 56.f);
+        hDiv.setFillColor(sf::Color(226, 232, 240));
+        window.draw(hDiv);
+
+        // Look up member profile + latest visit
+        std::string tierStr = "Thường";
+        int availPts = 0;
+        long long totalSpent = 0;
+        for (const auto& c : customerList) {
+            if (c.getMaKH() == rec.maKhachHang) {
+                tierStr = c.getHangThanhVien().empty() ? "Thường" : c.getHangThanhVien();
+                availPts = c.getDiemTichLuy();
+                totalSpent = c.getTongChiTieu();
+                break;
+            }
+        }
+        std::string latestVisit = rec.thoiGian;
+        int bestKey = DateFormat::dateKey(rec.thoiGian.substr(0, std::min<size_t>(10, rec.thoiGian.size())));
+        for (const auto& hItem : crmPointHistoryList) {
+            if (hItem.maKhachHang == rec.maKhachHang && !hItem.thoiGian.empty()) {
+                int k = DateFormat::dateKey(hItem.thoiGian.substr(0, std::min<size_t>(10, hItem.thoiGian.size())));
+                if (k > bestKey) { bestKey = k; latestVisit = hItem.thoiGian; }
+            }
+        }
+
+        // Member Summary Box
+        RoundedRectRenderer::render(window, sf::Vector2f(dmX + 24.f, dmY + 68.f), sf::Vector2f(dmW - 48.f, 128.f), 10.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
+        drawTxt(rec.hoTen + " (" + rec.maKhachHang + ")", dmX + 38.f, dmY + 78.f, 14, sf::Color(15, 23, 42), true);
+        drawRightTxt("Hạng: " + tierStr, dmX + dmW - 38.f, dmY + 80.f, 12, sf::Color(2, 132, 199), true);
+        drawTxt("Số điện thoại: " + (rec.soDienThoai.empty() ? "—" : rec.soDienThoai), dmX + 38.f, dmY + 106.f, 12, sf::Color(51, 65, 85));
+        drawRightTxt("Điểm khả dụng: " + formatDotNumber(availPts) + " điểm", dmX + dmW - 38.f, dmY + 106.f, 12, sf::Color(5, 150, 105), true);
+        drawTxt("Tổng chi tiêu: " + formatVndCurrency(totalSpent), dmX + 38.f, dmY + 132.f, 12, sf::Color(51, 65, 85));
+        drawRightTxt("Lần ghé gần nhất: " + latestVisit, dmX + dmW - 38.f, dmY + 132.f, 12, sf::Color(71, 85, 105));
+        drawTxt("Quy tắc: 1 điểm = 100 VNĐ • 10.000 VNĐ = +1 điểm • Điểm không hết hạn", dmX + 38.f, dmY + 162.f, 11, sf::Color(100, 116, 139));
+
+        // Transaction & Linked Invoice Detail Box
+        bool isRed = (rec.loaiGiaoDich == "DoiDiem");
+        drawTxt("CHI TIẾT GIAO DỊCH " + rec.maGiaoDich, dmX + 24.f, dmY + 212.f, 12, sf::Color(71, 85, 105), true);
+        drawTxt("Loại: " + std::string(isRed ? "Đổi điểm" : "Tích điểm") + " (" + (isRed ? "-" : "+") + formatDotNumber(rec.soDiem) + " điểm)", dmX + 24.f, dmY + 236.f, 13, isRed ? sf::Color(190, 18, 60) : sf::Color(4, 120, 87), true);
+        drawRightTxt(rec.thoiGian, dmX + dmW - 24.f, dmY + 236.f, 12, sf::Color(100, 116, 139));
+        drawTxt("Nội dung: " + rec.noiDung, dmX + 24.f, dmY + 262.f, 12, sf::Color(30, 41, 59));
+
+        // Try to match invoice ID from content (e.g. INV-... or HD...)
+        std::string matchedInvInfo = "";
+        for (const auto& inv : invoiceList) {
+            if (!inv.getMaHoaDon().empty() && rec.noiDung.find(inv.getMaHoaDon()) != std::string::npos) {
+                matchedInvInfo = "Hóa đơn " + inv.getMaHoaDon() + "  •  " + formatVndCurrency(static_cast<long long>(std::round(inv.getTongTien()))) +
+                                 "  •  " + inv.getHinhThucThanhToan() + "  •  " + inv.getTrangThaiThanhToan();
+                break;
+            }
+        }
+        RoundedRectRenderer::render(window, sf::Vector2f(dmX + 24.f, dmY + 294.f), sf::Vector2f(dmW - 48.f, 54.f), 8.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
+        if (!matchedInvInfo.empty()) {
+            drawTxt("Hóa đơn liên kết:", dmX + 36.f, dmY + 302.f, 11, sf::Color(2, 132, 199), true);
+            drawTxt(matchedInvInfo, dmX + 36.f, dmY + 322.f, 12, sf::Color(15, 23, 42), true);
+        } else {
+            drawTxt("Lưu ý nghiệp vụ:", dmX + 36.f, dmY + 302.f, 11, sf::Color(2, 132, 199), true);
+            drawTxt("Nhân viên chỉ xem đối soát; điều chỉnh điểm thực hiện theo quy trình duyệt Admin.", dmX + 36.f, dmY + 322.f, 11, sf::Color(71, 85, 105));
+        }
+
+        // Close button
+        RoundedRectRenderer::render(window, sf::Vector2f(dmX + dmW - 124.f, dmY + dmH - 52.f), sf::Vector2f(100.f, 36.f), 8.f, sf::Color(2, 132, 199));
+        drawCenteredTxt("Đóng", dmX + dmW - 74.f, dmY + dmH - 34.f, 12, sf::Color::White, true);
+    }
+
+    // ==========================================
+    // 7. MODAL DIALOG FOR ADDING NEW MEMBER (Admin only)
+    // ==========================================
+    if (currentUserRole == "Admin" && showCrmAddModal) {
         sf::RectangleShape modalBack(sf::Vector2f(1728.f, 972.f));
         modalBack.setFillColor(sf::Color(15, 23, 42, 160));
         window.draw(modalBack);

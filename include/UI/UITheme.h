@@ -110,6 +110,12 @@ inline sf::String wrapSfTextString(
     return joined;
 }
 
+// Central Font Size Configuration (1.0f = base, 1.15f = +15% larger)
+inline constexpr float DefaultFontScale = 1.15f;
+inline constexpr unsigned int scaleFontBase(unsigned int baseSize, float scale = DefaultFontScale) {
+    return static_cast<unsigned int>(static_cast<float>(baseSize) * scale + 0.5f);
+}
+
 class Theme {
 public:
     // Main Palette (Modern Cinema Dark Navy & Vibrant Accents)
@@ -155,19 +161,28 @@ public:
     static sf::Font FontCinema;      // Bebas Neue (Cinema Latin title: CINESTAR CINEMA)
     static bool FontsLoaded;
 
+    // Central Font Size Configuration (adjust DefaultFontScale above to resize all UI text uniformly)
+    static constexpr float FontScale = DefaultFontScale;
+    static constexpr unsigned int scaleFont(unsigned int baseSize) {
+        return scaleFontBase(baseSize, FontScale);
+    }
+
     // Font Sizes
-    static const unsigned int SizeDisplay     = 32;
-    static const unsigned int SizeTitle       = 24;
-    static const unsigned int SizeHeader      = 19;
-    static const unsigned int SizeSubheader   = 16;
-    static const unsigned int SizeBody        = 14;
-    static const unsigned int SizeSmall       = 12;
+    static constexpr unsigned int SizeDisplay     = scaleFontBase(32);
+    static constexpr unsigned int SizeTitle       = scaleFontBase(24);
+    static constexpr unsigned int SizeHeader      = scaleFontBase(19);
+    static constexpr unsigned int SizeSubheader   = scaleFontBase(16);
+    static constexpr unsigned int SizeBody        = scaleFontBase(14);
+    static constexpr unsigned int SizeSmall       = scaleFontBase(12);
 
     // Border Radii
     static constexpr float RadiusSmall   = 6.f;
     static constexpr float RadiusMedium  = 10.f;
     static constexpr float RadiusLarge   = 16.f;
     static constexpr float RadiusPill    = 999.f;
+
+    static const sf::Texture& getActionPencilTexture();
+    static const sf::Texture& getActionTrashTexture();
 
     static bool loadFonts(const std::string& fontDir = "assets/fonts");
 };

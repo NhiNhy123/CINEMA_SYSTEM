@@ -3,10 +3,12 @@
 
 #include "UITheme.h"
 #include "RoundedRectRenderer.h"
+#include <SFML/Window/Clipboard.hpp>
 #include <functional>
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <cmath>
 
 namespace UI {
 
@@ -23,6 +25,11 @@ protected:
     bool isVisible;
     bool isEnabled;
     bool isMultiLine;
+
+    std::size_t cursorPos;
+    std::size_t selAnchor;
+    bool isDraggingSelection;
+    sf::Clock lastClickClock;
 
     sf::Clock blinkClock;
     bool showCursor;
@@ -62,7 +69,8 @@ public:
         unsigned int fSize = Theme::SizeBody
     ) : position(pos), size(sz), placeholder(holder), fontSize(fSize),
         font(&Theme::FontPrimary), isFocused(false), isVisible(true),
-        isEnabled(true), isMultiLine(false), showCursor(true), cornerRadius(Theme::RadiusMedium),
+        isEnabled(true), isMultiLine(false), cursorPos(0), selAnchor(0),
+        isDraggingSelection(false), showCursor(true), cornerRadius(Theme::RadiusMedium),
         textInset(14.f), rightInset(14.f), backgroundColor(Theme::InputBg),
         borderColor(Theme::InputBorder), focusColor(Theme::InputFocus),
         textColor(Theme::TextPrimary), placeholderColor(Theme::TextPlaceholder),
@@ -82,6 +90,10 @@ public:
     void setFontSize(unsigned int sz) { fontSize = sz; }
     void setFocused(bool focused) {
         isFocused = focused;
+        if (!focused) {
+            isDraggingSelection = false;
+            selAnchor = cursorPos;
+        }
         blinkClock.restart();
         showCursor = true;
     }
@@ -109,6 +121,9 @@ public:
 
     void setText(const std::string& utf8Str) {
         unicodeText = sf::String::fromUtf8(utf8Str.begin(), utf8Str.end());
+        cursorPos = unicodeText.getSize();
+        selAnchor = cursorPos;
+        isDraggingSelection = false;
     }
 
     std::string getText() const {
@@ -127,49 +142,354 @@ public:
                pt.y >= position.y && pt.y <= position.y + size.y;
     }
 
+    bool hasSelection() const {
+        return selAnchor != cursorPos;
+    }
+    std::size_t getSelMin() const { return std::min(selAnchor, cursorPos); }
+    std::size_t getSelMax() const { return std::max(selAnchor, cursorPos); }
+
+    void clampCursor() {
+        std::size_t len = unicodeText.getSize();
+        if (cursorPos > len) cursorPos = len;
+        if (selAnchor > len) selAnchor = len;
+    }
+
+    void deleteSelection() {
+        clampCursor();
+        if (!hasSelection()) return;
+        std::size_t s0 = getSelMin();
+        std::size_t s1 = getSelMax();
+        unicodeText.erase(s0, s1 - s0);
+        cursorPos = s0;
+        selAnchor = s0;
+    }
+
+    void insertAtCursor(const sf::String& ins) {
+        clampCursor();
+        if (hasSelection()) deleteSelection();
+        unicodeText.insert(cursorPos, ins);
+        cursorPos += ins.getSize();
+        selAnchor = cursorPos;
+    }
+
+    struct WrappedLineSpan {
+        sf::String text;
+        std::size_t startIdx = 0;
+        std::size_t endIdx = 0; // exclusive index in source sf::String
+    };
+
+    static std::vector<WrappedLineSpan> wrapTextWithSpans(
+        const sf::String& str,
+        float maxWidth,
+        const sf::Font& f,
+        unsigned int charSize
+    ) {
+        std::vector<WrappedLineSpan> result;
+        if (str.isEmpty()) {
+            result.push_back({sf::String(), 0, 0});
+            return result;
+        }
+
+        sf::Text measureText;
+        measureText.setFont(f);
+        measureText.setCharacterSize(charSize);
+
+        auto measureW = [&](const sf::String& s) -> float {
+            if (s.isEmpty()) return 0.f;
+            measureText.setString(s);
+            sf::FloatRect b = measureText.getLocalBounds();
+            return b.left + b.width;
+        };
+
+        std::size_t n = str.getSize();
+        std::size_t lineStart = 0;
+        sf::String currentLine;
+        int lastSpaceRel = -1;
+
+        for (std::size_t i = 0; i < n; ++i) {
+            sf::Uint32 ch = str[i];
+            if (ch == '\r') continue;
+            if (ch == '\n') {
+                result.push_back({currentLine, lineStart, i});
+                currentLine.clear();
+                lastSpaceRel = -1;
+                lineStart = i + 1;
+                continue;
+            }
+
+            sf::String testLine = currentLine + ch;
+            if (!currentLine.isEmpty() && measureW(testLine) > maxWidth) {
+                if (lastSpaceRel > 0) {
+                    sf::String head = currentLine.substring(0, static_cast<std::size_t>(lastSpaceRel));
+                    std::size_t breakPos = lineStart + static_cast<std::size_t>(lastSpaceRel);
+                    result.push_back({head, lineStart, breakPos});
+                    lineStart = breakPos + 1;
+                    currentLine = currentLine.substring(static_cast<std::size_t>(lastSpaceRel) + 1) + ch;
+                    lastSpaceRel = -1;
+                    for (std::size_t k = 0; k < currentLine.getSize(); ++k) {
+                        if (currentLine[k] == ' ' || currentLine[k] == '\t') lastSpaceRel = static_cast<int>(k);
+                    }
+                } else {
+                    result.push_back({currentLine, lineStart, i});
+                    lineStart = i;
+                    currentLine = sf::String(ch);
+                    lastSpaceRel = (ch == ' ' || ch == '\t') ? 0 : -1;
+                }
+            } else {
+                currentLine = testLine;
+                if (ch == ' ' || ch == '\t') {
+                    lastSpaceRel = static_cast<int>(currentLine.getSize()) - 1;
+                }
+            }
+        }
+        result.push_back({currentLine, lineStart, n});
+        if (result.empty()) result.push_back({sf::String(), 0, 0});
+        return result;
+    }
+
+    std::size_t hitTestCharIndex(sf::Vector2f mousePos) const {
+        if (!font) return unicodeText.getSize();
+        sf::String disp = getDisplayText();
+        float textX = position.x + textInset;
+        float maxTextWidth = std::max(10.f, size.x - textInset - rightInset);
+
+        sf::Text mt;
+        mt.setFont(*font);
+        mt.setCharacterSize(fontSize);
+
+        auto findColInLine = [&](const sf::String& line, float relX) -> std::size_t {
+            if (relX <= 0.f || line.isEmpty()) return 0;
+            float prevW = 0.f;
+            for (std::size_t k = 1; k <= line.getSize(); ++k) {
+                mt.setString(line.substring(0, k));
+                sf::FloatRect b = mt.getLocalBounds();
+                float w = b.left + b.width;
+                if (relX < (prevW + w) * 0.5f) return k - 1;
+                prevW = w;
+            }
+            return line.getSize();
+        };
+
+        if (isActuallyMultiLine()) {
+            float topPadding = 10.f;
+            float lineSpacing = font->getLineSpacing(fontSize);
+            if (lineSpacing < static_cast<float>(fontSize) + 4.f) lineSpacing = static_cast<float>(fontSize) + 6.f;
+            auto spans = wrapTextWithSpans(disp, maxTextWidth, *font, fontSize);
+            float visibleH = size.y - 2.0f * topPadding;
+            float totalH = spans.size() * lineSpacing;
+            float scrollOffsetY = (totalH > visibleH) ? (totalH - visibleH) : 0.f;
+
+            float relY = mousePos.y - (position.y + topPadding) + scrollOffsetY;
+            int lineIdx = static_cast<int>(std::floor(relY / lineSpacing));
+            if (lineIdx < 0) lineIdx = 0;
+            if (lineIdx >= static_cast<int>(spans.size())) lineIdx = static_cast<int>(spans.size()) - 1;
+            const auto& sp = spans[static_cast<std::size_t>(lineIdx)];
+            std::size_t col = findColInLine(sp.text, mousePos.x - textX);
+            return std::min(unicodeText.getSize(), sp.startIdx + col);
+        } else {
+            mt.setString(disp);
+            sf::FloatRect b = mt.getLocalBounds();
+            float totalW = b.left + b.width;
+            float drawX = (totalW > maxTextWidth) ? (textX - (totalW - maxTextWidth)) : textX;
+            return std::min(unicodeText.getSize(), findColInLine(disp, mousePos.x - drawX));
+        }
+    }
+
     virtual bool handleMouseButtonPressed(sf::Mouse::Button button, sf::Vector2f mousePos) {
         if (!isVisible || !isEnabled) return false;
         if (button == sf::Mouse::Left) {
             bool wasFocused = isFocused;
             isFocused = contains(mousePos);
             if (isFocused) {
+                if (wasFocused && lastClickClock.getElapsedTime().asMilliseconds() < 350) {
+                    // Double-click selects all text
+                    selAnchor = 0;
+                    cursorPos = unicodeText.getSize();
+                    isDraggingSelection = false;
+                } else {
+                    std::size_t idx = hitTestCharIndex(mousePos);
+                    cursorPos = idx;
+                    selAnchor = idx;
+                    isDraggingSelection = true;
+                }
+                lastClickClock.restart();
                 blinkClock.restart();
                 showCursor = true;
+            } else {
+                isDraggingSelection = false;
+                selAnchor = cursorPos;
             }
             return isFocused || wasFocused;
         }
         return false;
     }
 
+    virtual bool handleMouseMove(sf::Vector2f mousePos) {
+        if (!isVisible || !isEnabled || !isFocused || !isDraggingSelection) return false;
+        cursorPos = hitTestCharIndex(mousePos);
+        blinkClock.restart();
+        showCursor = true;
+        return true;
+    }
+
+    virtual bool handleMouseButtonReleased(sf::Mouse::Button button, sf::Vector2f) {
+        if (button == sf::Mouse::Left && isDraggingSelection) {
+            isDraggingSelection = false;
+            return true;
+        }
+        return false;
+    }
+
+    virtual bool handleKeyPressed(const sf::Event::KeyEvent& key) {
+        if (!isVisible || !isEnabled || !isFocused) return false;
+        clampCursor();
+
+        if (key.control) {
+            if (key.code == sf::Keyboard::A) {
+                selAnchor = 0;
+                cursorPos = unicodeText.getSize();
+                blinkClock.restart();
+                showCursor = true;
+                return true;
+            }
+            if (key.code == sf::Keyboard::C) {
+                if (hasSelection()) {
+                    std::size_t s0 = getSelMin();
+                    std::size_t s1 = getSelMax();
+                    sf::Clipboard::setString(unicodeText.substring(s0, s1 - s0));
+                }
+                return true;
+            }
+            if (key.code == sf::Keyboard::X) {
+                if (hasSelection()) {
+                    std::size_t s0 = getSelMin();
+                    std::size_t s1 = getSelMax();
+                    sf::Clipboard::setString(unicodeText.substring(s0, s1 - s0));
+                    deleteSelection();
+                    if (onTextChanged) onTextChanged(getText());
+                }
+                blinkClock.restart();
+                showCursor = true;
+                return true;
+            }
+            if (key.code == sf::Keyboard::V) {
+                sf::String clip = sf::Clipboard::getString();
+                if (!clip.isEmpty()) {
+                    sf::String cleaned;
+                    for (std::size_t i = 0; i < clip.getSize(); ++i) {
+                        sf::Uint32 ch = clip[i];
+                        if (ch == '\r') continue;
+                        if (ch == '\n' && !isActuallyMultiLine()) {
+                            cleaned += ' ';
+                        } else {
+                            cleaned += ch;
+                        }
+                    }
+                    if (!cleaned.isEmpty()) {
+                        insertAtCursor(cleaned);
+                        if (onTextChanged) onTextChanged(getText());
+                    }
+                }
+                blinkClock.restart();
+                showCursor = true;
+                return true;
+            }
+        }
+
+        if (key.code == sf::Keyboard::Left) {
+            if (!key.shift && hasSelection()) {
+                cursorPos = getSelMin();
+                selAnchor = cursorPos;
+            } else if (cursorPos > 0) {
+                cursorPos--;
+                if (!key.shift) selAnchor = cursorPos;
+            }
+            blinkClock.restart();
+            showCursor = true;
+            return true;
+        }
+        if (key.code == sf::Keyboard::Right) {
+            if (!key.shift && hasSelection()) {
+                cursorPos = getSelMax();
+                selAnchor = cursorPos;
+            } else if (cursorPos < unicodeText.getSize()) {
+                cursorPos++;
+                if (!key.shift) selAnchor = cursorPos;
+            }
+            blinkClock.restart();
+            showCursor = true;
+            return true;
+        }
+        if (key.code == sf::Keyboard::Home) {
+            cursorPos = 0;
+            if (!key.shift) selAnchor = cursorPos;
+            blinkClock.restart();
+            showCursor = true;
+            return true;
+        }
+        if (key.code == sf::Keyboard::End) {
+            cursorPos = unicodeText.getSize();
+            if (!key.shift) selAnchor = cursorPos;
+            blinkClock.restart();
+            showCursor = true;
+            return true;
+        }
+        if (key.code == sf::Keyboard::Delete) {
+            if (hasSelection()) {
+                deleteSelection();
+                if (onTextChanged) onTextChanged(getText());
+            } else if (cursorPos < unicodeText.getSize()) {
+                unicodeText.erase(cursorPos, 1);
+                if (onTextChanged) onTextChanged(getText());
+            }
+            blinkClock.restart();
+            showCursor = true;
+            return true;
+        }
+
+        return false;
+    }
+
     virtual bool handleTextEntered(sf::Uint32 unicode) {
         if (!isVisible || !isEnabled || !isFocused) return false;
+        clampCursor();
 
         // Backspace
         if (unicode == 8) {
-            if (!unicodeText.isEmpty()) {
-                unicodeText.erase(unicodeText.getSize() - 1, 1);
+            if (hasSelection()) {
+                deleteSelection();
+                if (onTextChanged) onTextChanged(getText());
+            } else if (cursorPos > 0) {
+                unicodeText.erase(cursorPos - 1, 1);
+                cursorPos--;
+                selAnchor = cursorPos;
                 if (onTextChanged) onTextChanged(getText());
             }
+            blinkClock.restart();
+            showCursor = true;
             return true;
         }
 
         // Enter
         if (unicode == 13 || unicode == 10) {
             if (isActuallyMultiLine()) {
-                unicodeText += '\n';
+                insertAtCursor(sf::String('\n'));
                 if (onTextChanged) onTextChanged(getText());
+                blinkClock.restart();
+                showCursor = true;
                 return true;
             }
             if (onEnter) onEnter(getText());
             return true;
         }
 
-        // Tab or Escape or Control characters
+        // Ignore Control characters (Ctrl+A/C/V/X, Escape, etc.)
         if (unicode < 32 && unicode != 9) return false;
 
-        // Append character
-        unicodeText += unicode;
+        insertAtCursor(sf::String(unicode));
         if (onTextChanged) onTextChanged(getText());
+        blinkClock.restart();
+        showCursor = true;
         return true;
     }
 
@@ -339,43 +659,72 @@ public:
                     target.draw(sfLine);
                 }
             } else {
-                // Hiển thị nội dung text đã được bẻ dòng tự động
+                // Hiển thị nội dung text đã được bẻ dòng tự động kèm vùng bôi đen và con trỏ chính xác
                 sf::String disp = getDisplayText();
-                std::vector<sf::String> lines = wrapText(disp, maxTextWidth, *font, fontSize);
+                auto spans = wrapTextWithSpans(disp, maxTextWidth, *font, fontSize);
 
                 float visibleH = size.y - 2.0f * topPadding;
-                float totalH = lines.size() * lineSpacing;
+                float totalH = spans.size() * lineSpacing;
                 float scrollOffsetY = 0.f;
                 if (totalH > visibleH) {
-                    // Tự động cuộn theo dòng cuối cùng khi người dùng gõ vượt quá chiều cao ô
                     scrollOffsetY = totalH - visibleH;
                 }
 
-                for (std::size_t i = 0; i < lines.size(); ++i) {
+                sf::Text mt;
+                mt.setFont(*font);
+                mt.setCharacterSize(fontSize);
+                auto measureSubW = [&](const sf::String& s) -> float {
+                    if (s.isEmpty()) return 0.f;
+                    mt.setString(s);
+                    sf::FloatRect b = mt.getLocalBounds();
+                    return b.left + b.width;
+                };
+
+                std::size_t sel0 = getSelMin();
+                std::size_t sel1 = getSelMax();
+                bool drawSel = (isFocused && sel0 < sel1);
+
+                for (std::size_t i = 0; i < spans.size(); ++i) {
+                    const auto& sp = spans[i];
                     float lineY = position.y + topPadding + i * lineSpacing - scrollOffsetY;
-                    if (!lines[i].isEmpty()) {
+
+                    if (drawSel && sel1 > sp.startIdx && sel0 < sp.endIdx) {
+                        std::size_t localA = (sel0 > sp.startIdx) ? (sel0 - sp.startIdx) : 0;
+                        std::size_t localB = std::min(sp.text.getSize(), (sel1 > sp.startIdx) ? (sel1 - sp.startIdx) : 0);
+                        float xA = textX + measureSubW(sp.text.substring(0, localA));
+                        float xB = textX + measureSubW(sp.text.substring(0, localB));
+                        if (xB < xA + 4.f) xB = xA + 4.f;
+                        sf::RectangleShape selRect(sf::Vector2f(xB - xA, static_cast<float>(fontSize) + 4.f));
+                        selRect.setPosition(xA, lineY - 1.f);
+                        selRect.setFillColor(sf::Color(59, 130, 246, 85));
+                        target.draw(selRect);
+                    }
+
+                    if (!sp.text.isEmpty()) {
                         sf::Text sfLine;
                         sfLine.setFont(*font);
                         sfLine.setCharacterSize(fontSize);
                         sfLine.setFillColor(textColor);
-                        sfLine.setString(lines[i]);
+                        sfLine.setString(sp.text);
                         sfLine.setPosition(textX, lineY);
                         target.draw(sfLine);
                     }
                 }
 
-                // Vẽ con trỏ nhấp nháy tại vị trí cuối cùng của dòng cuối
+                // Vẽ con trỏ nhấp nháy tại vị trí cursorPos
                 if (isFocused && showCursor) {
-                    const sf::String& lastLine = lines.back();
-                    sf::Text measureText;
-                    measureText.setFont(*font);
-                    measureText.setCharacterSize(fontSize);
-                    measureText.setString(lastLine);
-                    sf::FloatRect lastBounds = measureText.getLocalBounds();
-                    float lastLineW = lastLine.isEmpty() ? 0.f : (lastBounds.left + lastBounds.width);
-
-                    float cursorX = textX + lastLineW + 2.f;
-                    float cursorY = position.y + topPadding + (lines.size() - 1) * lineSpacing - scrollOffsetY;
+                    std::size_t cPos = std::min(cursorPos, disp.getSize());
+                    std::size_t cLine = spans.size() - 1;
+                    for (std::size_t i = 0; i < spans.size(); ++i) {
+                        if (cPos >= spans[i].startIdx && cPos <= spans[i].endIdx) {
+                            cLine = i;
+                            break;
+                        }
+                    }
+                    const auto& csp = spans[cLine];
+                    std::size_t relCol = (cPos > csp.startIdx) ? std::min(csp.text.getSize(), cPos - csp.startIdx) : 0;
+                    float cursorX = textX + measureSubW(csp.text.substring(0, relCol)) + 1.f;
+                    float cursorY = position.y + topPadding + cLine * lineSpacing - scrollOffsetY;
 
                     sf::RectangleShape cursor(sf::Vector2f(2.f, static_cast<float>(fontSize) + 4.f));
                     cursor.setFillColor(focusColor);
@@ -395,10 +744,11 @@ public:
                 sfText.setPosition(textX, textY);
                 target.draw(sfText);
             } else {
+                sf::String disp = getDisplayText();
                 sf::Text sfText;
                 sfText.setFont(*font);
                 sfText.setCharacterSize(fontSize);
-                sfText.setString(getDisplayText());
+                sfText.setString(disp);
                 sfText.setFillColor(textColor);
 
                 // Tự động dịch ngang khi chuỗi dài hơn độ rộng ô
@@ -408,12 +758,32 @@ public:
                 if (totalW > maxTextWidth) {
                     drawX = textX - (totalW - maxTextWidth);
                 }
+
+                auto measureSubW = [&](std::size_t count) -> float {
+                    if (count == 0) return 0.f;
+                    sf::Text mt;
+                    mt.setFont(*font);
+                    mt.setCharacterSize(fontSize);
+                    mt.setString(disp.substring(0, std::min(count, disp.getSize())));
+                    sf::FloatRect b = mt.getLocalBounds();
+                    return b.left + b.width;
+                };
+
+                if (isFocused && hasSelection()) {
+                    float xA = drawX + measureSubW(getSelMin());
+                    float xB = drawX + measureSubW(getSelMax());
+                    sf::RectangleShape selRect(sf::Vector2f(std::max(4.f, xB - xA), static_cast<float>(fontSize) + 4.f));
+                    selRect.setPosition(xA, textY - 2.f);
+                    selRect.setFillColor(sf::Color(59, 130, 246, 85));
+                    target.draw(selRect);
+                }
+
                 sfText.setPosition(drawX, textY);
                 target.draw(sfText);
 
-                // Vẽ con trỏ nhấp nháy
+                // Vẽ con trỏ nhấp nháy tại vị trí cursorPos
                 if (isFocused && showCursor) {
-                    float cursorX = drawX + (unicodeText.isEmpty() ? 0.f : (bounds.left + bounds.width + 2.f));
+                    float cursorX = drawX + measureSubW(cursorPos) + 1.f;
                     sf::RectangleShape cursor(sf::Vector2f(2.f, static_cast<float>(fontSize) + 4.f));
                     cursor.setFillColor(focusColor);
                     cursor.setPosition(cursorX, textY - 2.f);

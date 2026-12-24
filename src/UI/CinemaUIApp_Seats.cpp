@@ -589,6 +589,23 @@ void CinemaUIApp::refreshSeatTypeList() {
 
         seatTypeList.push_back({code, tName, tPrice, desc, swatches[cIdx], active});
     }
+
+    // Sync in-memory allSeats prices with canonical seatTypeList (single source of truth)
+    for (auto& s : allSeats) {
+        for (const auto& st : seatTypeList) {
+            if (s.getLoaiGhe() == st.tenLoai) {
+                s.setDonGiaGhe(st.donGia);
+                break;
+            }
+        }
+    }
+
+    if (!seatTypeList.empty()) {
+        if (selectedSeatTypeRowIdx < 0 || selectedSeatTypeRowIdx >= static_cast<int>(seatTypeList.size())) {
+            selectedSeatTypeRowIdx = 0;
+        }
+        syncSeatTypeSelectionToForm(selectedSeatTypeRowIdx);
+    }
 }
 
 void CinemaUIApp::refreshSeatsRoomDropdown() {
@@ -596,13 +613,11 @@ void CinemaUIApp::refreshSeatsRoomDropdown() {
     std::vector<std::string> roomOpts;
     int curSel = 0;
     for (size_t i = 0; i < roomList.size(); ++i) {
-        int cnt = 0;
-        for (const auto& s : allSeats) {
-            if (s.getMaPhong() == roomList[i].getMaPhong()) cnt++;
-        }
         std::string tech = roomList[i].getLoaiPhong();
         if (tech.empty()) tech = "Standard";
-        std::string opt = "Phòng " + roomList[i].getTenPhong() + " - " + tech;
+        std::string rName = roomList[i].getTenPhong();
+        bool hasPrefix = (rName.rfind("Phòng ", 0) == 0 || rName.rfind("Phong ", 0) == 0);
+        std::string opt = (hasPrefix ? rName : ("Phòng " + rName)) + " - " + tech;
         roomOpts.push_back(opt);
         if (roomList[i].getMaPhong() == seatSelectedRoomId) {
             curSel = static_cast<int>(i);
@@ -613,6 +628,20 @@ void CinemaUIApp::refreshSeatsRoomDropdown() {
     seatRoomDropdown->setSelectedIndex(curSel);
 }
 
+static double parseSeatPriceVN(const std::string& raw) {
+    std::string digits;
+    digits.reserve(raw.size());
+    for (unsigned char c : raw) {
+        if (std::isdigit(c)) digits.push_back(static_cast<char>(c));
+    }
+    if (digits.empty()) return 0.0;
+    try {
+        return std::stod(digits);
+    } catch (...) {
+        return 0.0;
+    }
+}
+
 void CinemaUIApp::syncSeatTypeSelectionToForm(int idx) {
     if (idx < 0 || idx >= static_cast<int>(seatTypeList.size())) return;
     selectedSeatTypeRowIdx = idx;
@@ -620,9 +649,7 @@ void CinemaUIApp::syncSeatTypeSelectionToForm(int idx) {
     seatFormTypeCode = st.maLoai;
     if (inputSeatTypeName) inputSeatTypeName->setText(st.tenLoai);
     if (inputSeatTypePrice) {
-        char pBuf[32];
-        snprintf(pBuf, sizeof(pBuf), "%.0f", st.donGia);
-        inputSeatTypePrice->setText(pBuf);
+        inputSeatTypePrice->setText(formatSeatPriceVN(st.donGia));
     }
     if (inputSeatTypeDesc) inputSeatTypeDesc->setText(st.moTa);
     seatTypeSaleActive = st.kichHoatBan;
@@ -1135,13 +1162,22 @@ void CinemaUIApp::setupSeatsView() {
     // =========================================================
     // TAB 1 CONTROLS (THIẾT LẬP SƠ ĐỒ GHẾ - THEO MẪU MỚI)
     // =========================================================
+    // Header Controls (Tab 0) — aligned cleanly on ONE row (y = 66, h = 36)
+    seatViewMode = 1; // Always clean 2D flat view
+    seatZoomLevel = 1.0f;
+
+    float fullW = leftColW + 20.f + rightColW;
+    float hdrRight = leftColX + fullW - 20.f;
+    float addRowW = 164.f;
+    float roomDropW = 340.f;
+
     seatRoomDropdown = std::unique_ptr<DropdownBox>(new DropdownBox(
-        sf::Vector2f(leftColX + 490.f, 58.f),
-        sf::Vector2f(350.f, 34.f),
+        sf::Vector2f(hdrRight - addRowW - 12.f - roomDropW, 66.f),
+        sf::Vector2f(roomDropW, 36.f),
         {},
         0
     ));
-    seatRoomDropdown->setFontSize(13);
+    seatRoomDropdown->setFontSize(Theme::scaleFont(13));
     seatRoomDropdown->setLightStyle(true);
     seatRoomDropdown->setMaxVisibleItems(6);
     refreshSeatsRoomDropdown();
@@ -1156,66 +1192,13 @@ void CinemaUIApp::setupSeatsView() {
 
     btnSeatCopyLayout = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "Sao chép bố cục",
-        sf::Vector2f(leftColX + 852.f, 58.f),
-        sf::Vector2f(162.f, 34.f),
+        sf::Vector2f(-500.f, -500.f),
+        sf::Vector2f(10.f, 10.f),
         ButtonStyle::Primary,
         8.f
     ));
-    btnSeatCopyLayout->setFontSize(12);
-    btnSeatCopyLayout->setCustomColors(sf::Color(245, 158, 11), sf::Color(217, 119, 6), sf::Color(180, 83, 9), sf::Color(254, 243, 199));
-    btnSeatCopyLayout->setTextColor(sf::Color::White);
-    btnSeatCopyLayout->setOnClick([this]() {
-        if (confirmPopup) {
-            confirmPopup->show(
-                "SAO CHÉP BỐ CỤC GHẾ",
-                "Sao chép bố cục ghế của phòng " + seatSelectedRoomId + " sang các phòng chưa có vé bán?",
-                ButtonStyle::Primary,
-                "Sao chép ngay",
-                "Hủy bỏ"
-            );
-            confirmPopup->setOnConfirm([this]() {
-                std::vector<Seat> backupSeats = allSeats;
-                std::vector<Seat> curRoomSeats;
-                int curLayoutSlots = 0;
-                for (const auto& s : allSeats) {
-                    if (s.getMaPhong() == seatSelectedRoomId) {
-                        curRoomSeats.push_back(s);
-                        curLayoutSlots += getSeatCapacitySlots(s);
-                    }
-                }
-                for (auto& rm : roomList) {
-                    if (rm.getMaPhong() != seatSelectedRoomId) {
-                        bool roomHasSold = false;
-                        for (const auto& s : allSeats) {
-                            if (s.getMaPhong() == rm.getMaPhong() && isSeatBookedInRoom(rm.getMaPhong(), s.getMaGhe())) {
-                                roomHasSold = true;
-                                break;
-                            }
-                        }
-                        if (roomHasSold) continue;
-                        if (rm.getSucChua() < curLayoutSlots) continue;
-
-                        allSeats.erase(std::remove_if(allSeats.begin(), allSeats.end(), [&](const Seat& s) {
-                            return s.getMaPhong() == rm.getMaPhong();
-                        }), allSeats.end());
-                        for (const auto& s : curRoomSeats) {
-                            allSeats.push_back(Seat(s.getMaGhe(), rm.getMaPhong(), s.getLoaiGhe(), s.getDonGiaGhe(), "Trong"));
-                        }
-                    }
-                }
-                if (!db.ghiDanhSachGhe(allSeats)) {
-                    allSeats = backupSeats;
-                    if (confirmPopup) {
-                        confirmPopup->show("LỖI CƠ SỞ DỮ LIỆU", "Không thể sao chép bố cục ghế vào cơ sở dữ liệu SQLite!", ButtonStyle::Danger, "Đóng", "");
-                    }
-                    return;
-                }
-                ActivityLog::ghiNhan(currentUserId, currentUserRole, "SAO_CHEP_GHE", "Đồng bộ bố cục phòng " + seatSelectedRoomId + " thành công");
-                refreshSeatsRoomDropdown();
-                refreshShowtimesDropdowns();
-            });
-        }
-    });
+    btnSeatCopyLayout->setVisible(false);
+    btnSeatCopyLayout->setEnabled(false);
 
     btnSeatExportMap = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "Xuất sơ đồ (PDF/CAD)",
@@ -1224,10 +1207,12 @@ void CinemaUIApp::setupSeatsView() {
         ButtonStyle::Ghost,
         7.f
     ));
-    btnSeatExportMap->setFontSize(11);
+    btnSeatExportMap->setFontSize(Theme::scaleFont(12));
     btnSeatExportMap->setCustomColors(sf::Color(51, 65, 85), sf::Color(71, 85, 105), sf::Color(30, 41, 59), sf::Color(51, 65, 85));
     btnSeatExportMap->setOutline(1.f, sf::Color(100, 116, 139));
     btnSeatExportMap->setTextColor(sf::Color(248, 250, 252));
+    btnSeatExportMap->setVisible(false);
+    btnSeatExportMap->setEnabled(false);
     btnSeatExportMap->setOnClick([this]() {
         std::ofstream out("reports/SoDoGhe_" + seatSelectedRoomId + ".csv");
         if (out.is_open()) {
@@ -1245,13 +1230,13 @@ void CinemaUIApp::setupSeatsView() {
 
     btnSeatAddRowQuick = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "+ Thêm hàng nhanh",
-        sf::Vector2f(leftColX + 675.f, 96.f),
-        sf::Vector2f(150.f, 28.f),
-        ButtonStyle::Ghost,
-        7.f
+        sf::Vector2f(hdrRight - addRowW, 66.f),
+        sf::Vector2f(addRowW, 36.f),
+        ButtonStyle::Primary,
+        8.f
     ));
-    btnSeatAddRowQuick->setFontSize(11);
-    btnSeatAddRowQuick->setCustomColors(sf::Color(3, 105, 161), sf::Color(2, 132, 199), sf::Color(7, 89, 133), sf::Color(3, 105, 161));
+    btnSeatAddRowQuick->setFontSize(Theme::scaleFont(12));
+    btnSeatAddRowQuick->setCustomColors(sf::Color(2, 132, 199), sf::Color(3, 105, 161), sf::Color(7, 89, 133), sf::Color(2, 132, 199));
     btnSeatAddRowQuick->setTextColor(sf::Color::White);
     btnSeatAddRowQuick->setOnClick([this]() {
         int expectedCap = 0;
@@ -1363,78 +1348,43 @@ void CinemaUIApp::setupSeatsView() {
         applyBatchSeatChanges(false);
     });
 
-    // View & Zoom Toolbar Controls inside Auditorium Card (toolbarY = 224.f)
-    btnSeatView3D = std::unique_ptr<RoundRectButton>(new RoundRectButton(
-        "Góc nhìn 3D",
-        sf::Vector2f(leftColX + 28.f, 227.f),
-        sf::Vector2f(88.f, 24.f),
-        ButtonStyle::Ghost,
-        6.f
-    ));
-    btnSeatView3D->setFontSize(11);
-    btnSeatView3D->setOnClick([this]() { seatViewMode = 0; });
+    // View & Zoom controls hidden/disabled (clean 2D flat auditorium view)
+    btnSeatView3D = std::unique_ptr<RoundRectButton>(new RoundRectButton("Góc nhìn 3D", sf::Vector2f(-500.f, -500.f), sf::Vector2f(10.f, 10.f), ButtonStyle::Ghost, 6.f));
+    btnSeatView3D->setVisible(false); btnSeatView3D->setEnabled(false);
+    btnSeatView2D = std::unique_ptr<RoundRectButton>(new RoundRectButton("2D Phẳng", sf::Vector2f(-500.f, -500.f), sf::Vector2f(10.f, 10.f), ButtonStyle::Ghost, 6.f));
+    btnSeatView2D->setVisible(false); btnSeatView2D->setEnabled(false);
+    btnSeatViewPOV = std::unique_ptr<RoundRectButton>(new RoundRectButton("POV Ghế", sf::Vector2f(-500.f, -500.f), sf::Vector2f(10.f, 10.f), ButtonStyle::Ghost, 6.f));
+    btnSeatViewPOV->setVisible(false); btnSeatViewPOV->setEnabled(false);
+    btnSeatZoomOut = std::unique_ptr<RoundRectButton>(new RoundRectButton("-", sf::Vector2f(-500.f, -500.f), sf::Vector2f(10.f, 10.f), ButtonStyle::Ghost, 6.f));
+    btnSeatZoomOut->setVisible(false); btnSeatZoomOut->setEnabled(false);
+    btnSeatZoomIn = std::unique_ptr<RoundRectButton>(new RoundRectButton("+", sf::Vector2f(-500.f, -500.f), sf::Vector2f(10.f, 10.f), ButtonStyle::Ghost, 6.f));
+    btnSeatZoomIn->setVisible(false); btnSeatZoomIn->setEnabled(false);
+    btnSeatZoomReset = std::unique_ptr<RoundRectButton>(new RoundRectButton("1:1", sf::Vector2f(-500.f, -500.f), sf::Vector2f(10.f, 10.f), ButtonStyle::Ghost, 6.f));
+    btnSeatZoomReset->setVisible(false); btnSeatZoomReset->setEnabled(false);
 
-    btnSeatView2D = std::unique_ptr<RoundRectButton>(new RoundRectButton(
-        "2D Phẳng",
-        sf::Vector2f(leftColX + 120.f, 227.f),
-        sf::Vector2f(76.f, 24.f),
-        ButtonStyle::Ghost,
-        6.f
-    ));
-    btnSeatView2D->setFontSize(11);
-    btnSeatView2D->setOnClick([this]() { seatViewMode = 1; });
-
-    btnSeatViewPOV = std::unique_ptr<RoundRectButton>(new RoundRectButton(
-        "POV Ghế",
-        sf::Vector2f(leftColX + 200.f, 227.f),
-        sf::Vector2f(76.f, 24.f),
-        ButtonStyle::Ghost,
-        6.f
-    ));
-    btnSeatViewPOV->setFontSize(11);
-    btnSeatViewPOV->setOnClick([this]() { seatViewMode = 2; });
-
-    btnSeatZoomOut = std::unique_ptr<RoundRectButton>(new RoundRectButton("-", sf::Vector2f(leftColX + 290.f, 227.f), sf::Vector2f(26.f, 24.f), ButtonStyle::Ghost, 6.f));
-    btnSeatZoomOut->setFontSize(13);
-    btnSeatZoomOut->setCustomColors(sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(203, 213, 225), sf::Color(241, 245, 249));
-    btnSeatZoomOut->setTextColor(sf::Color(51, 65, 85));
-    btnSeatZoomOut->setOnClick([this]() { seatZoomLevel = std::max(0.85f, seatZoomLevel - 0.05f); });
-
-    btnSeatZoomIn = std::unique_ptr<RoundRectButton>(new RoundRectButton("+", sf::Vector2f(leftColX + 362.f, 227.f), sf::Vector2f(26.f, 24.f), ButtonStyle::Ghost, 6.f));
-    btnSeatZoomIn->setFontSize(13);
-    btnSeatZoomIn->setCustomColors(sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(203, 213, 225), sf::Color(241, 245, 249));
-    btnSeatZoomIn->setTextColor(sf::Color(51, 65, 85));
-    btnSeatZoomIn->setOnClick([this]() { seatZoomLevel = std::min(1.10f, seatZoomLevel + 0.05f); });
-
-    btnSeatZoomReset = std::unique_ptr<RoundRectButton>(new RoundRectButton("1:1", sf::Vector2f(leftColX + 392.f, 227.f), sf::Vector2f(30.f, 24.f), ButtonStyle::Ghost, 6.f));
-    btnSeatZoomReset->setFontSize(10);
-    btnSeatZoomReset->setCustomColors(sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(203, 213, 225), sf::Color(241, 245, 249));
-    btnSeatZoomReset->setTextColor(sf::Color(51, 65, 85));
-    btnSeatZoomReset->setOnClick([this]() { seatZoomLevel = 1.0f; });
-
-    // Bottom Left Table Search & Pagination (tblCardY = 648.f, tblCardH = 276.f)
+    // Bottom Left Table Search & Pagination (tblCardY = 648.f, tblCardH = 276.f) — wider search box without external label
     seatSearchInput = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(leftColX + leftColW - 246.f, 662.f),
-        sf::Vector2f(222.f, 30.f),
-        "Hàng, số ghế, loại...",
-        12
+        sf::Vector2f(leftColX + leftColW - 340.f, 660.f),
+        sf::Vector2f(316.f, 32.f),
+        "Tìm theo hàng, số ghế, loại...",
+        Theme::scaleFont(12)
     ));
     seatSearchInput->setColors(softInputBg, softInputBorder, focusBlue, sf::Color(15, 23, 42), sf::Color(148, 163, 184));
     seatSearchInput->setCornerRadius(8.f);
-    seatSearchInput->setTextInset(28.f);
+    seatSearchInput->setTextInset(30.f);
 
-    btnSeatListPrev = std::unique_ptr<RoundRectButton>(new RoundRectButton("<", sf::Vector2f(leftColX + leftColW - 146.f, 892.f), sf::Vector2f(24.f, 24.f), ButtonStyle::Ghost, 5.f));
-    btnSeatListPrev->setFontSize(12);
-    btnSeatListPrev->setCustomColors(sf::Color(248, 250, 252), sf::Color(226, 232, 240), sf::Color(203, 213, 225), sf::Color(248, 250, 252));
+    btnSeatListPrev = std::unique_ptr<RoundRectButton>(new RoundRectButton("<", sf::Vector2f(leftColX + leftColW - 160.f, 890.f), sf::Vector2f(26.f, 26.f), ButtonStyle::Ghost, 6.f));
+    btnSeatListPrev->setFontSize(Theme::scaleFont(12));
+    btnSeatListPrev->setCustomColors(sf::Color::White, sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(248, 250, 252));
     btnSeatListPrev->setOutline(1.f, sf::Color(226, 232, 240));
-    btnSeatListPrev->setTextColor(sf::Color(71, 85, 105));
+    btnSeatListPrev->setTextColor(sf::Color(100, 116, 139));
     btnSeatListPrev->setOnClick([this]() { if (seatListPage > 0) seatListPage--; });
 
-    btnSeatListNext = std::unique_ptr<RoundRectButton>(new RoundRectButton(">", sf::Vector2f(leftColX + leftColW - 48.f, 892.f), sf::Vector2f(24.f, 24.f), ButtonStyle::Ghost, 5.f));
-    btnSeatListNext->setFontSize(12);
-    btnSeatListNext->setCustomColors(sf::Color(248, 250, 252), sf::Color(226, 232, 240), sf::Color(203, 213, 225), sf::Color(248, 250, 252));
+    btnSeatListNext = std::unique_ptr<RoundRectButton>(new RoundRectButton(">", sf::Vector2f(leftColX + leftColW - 46.f, 890.f), sf::Vector2f(26.f, 26.f), ButtonStyle::Ghost, 6.f));
+    btnSeatListNext->setFontSize(Theme::scaleFont(12));
+    btnSeatListNext->setCustomColors(sf::Color::White, sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(248, 250, 252));
     btnSeatListNext->setOutline(1.f, sf::Color(226, 232, 240));
-    btnSeatListNext->setTextColor(sf::Color(71, 85, 105));
+    btnSeatListNext->setTextColor(sf::Color(100, 116, 139));
     btnSeatListNext->setOnClick([this]() { seatListPage++; });
 
     // Right Column: Batch Seat Form (rCard1Y = 182.f, rCard1H = 472.f)
@@ -1442,7 +1392,7 @@ void CinemaUIApp::setupSeatsView() {
         sf::Vector2f(rightColX + 24.f, 248.f),
         sf::Vector2f(rightColW - 48.f, 38.f),
         "A, B, C, D",
-        13
+        Theme::SizeBody
     ));
     inputSeatBatchRows->setColors(softInputBg, softInputBorder, focusBlue, sf::Color(15, 23, 42), sf::Color(148, 163, 184));
     inputSeatBatchRows->setCornerRadius(8.f);
@@ -1452,7 +1402,7 @@ void CinemaUIApp::setupSeatsView() {
         sf::Vector2f(rightColX + 24.f, 326.f),
         sf::Vector2f(rightColW - 48.f, 38.f),
         "1-15",
-        13
+        Theme::SizeBody
     ));
     inputSeatBatchCols->setColors(softInputBg, softInputBorder, focusBlue, sf::Color(15, 23, 42), sf::Color(148, 163, 184));
     inputSeatBatchCols->setCornerRadius(8.f);
@@ -1472,7 +1422,7 @@ void CinemaUIApp::setupSeatsView() {
         bTypeOpts,
         defaultBatchIdx
     ));
-    seatBatchTypeDropdown->setFontSize(13);
+    seatBatchTypeDropdown->setFontSize(Theme::scaleFont(13));
     seatBatchTypeDropdown->setLightStyle(true);
     seatBatchTypeDropdown->setMaxVisibleItems(6);
 
@@ -1490,7 +1440,7 @@ void CinemaUIApp::setupSeatsView() {
         ButtonStyle::Success,
         8.f
     ));
-    btnSeatBatchAdd->setFontSize(13);
+    btnSeatBatchAdd->setFontSize(Theme::scaleFont(14));
     btnSeatBatchAdd->setCustomColors(sf::Color(16, 185, 129), sf::Color(5, 150, 105), sf::Color(4, 120, 87), sf::Color(209, 250, 229));
     btnSeatBatchAdd->setTextColor(sf::Color::White);
     btnSeatBatchAdd->setOnClick([this]() {
@@ -1504,7 +1454,7 @@ void CinemaUIApp::setupSeatsView() {
         ButtonStyle::Primary,
         8.f
     ));
-    btnSeatUpdateType->setFontSize(12);
+    btnSeatUpdateType->setFontSize(Theme::scaleFont(14));
     btnSeatUpdateType->setCustomColors(sf::Color(3, 105, 161), sf::Color(2, 132, 199), sf::Color(7, 89, 133), sf::Color(224, 242, 254));
     btnSeatUpdateType->setTextColor(sf::Color::White);
     btnSeatUpdateType->setOnClick([this]() {
@@ -1518,7 +1468,7 @@ void CinemaUIApp::setupSeatsView() {
         ButtonStyle::Danger,
         8.f
     ));
-    btnSeatDeleteBatch->setFontSize(12);
+    btnSeatDeleteBatch->setFontSize(Theme::scaleFont(14));
     btnSeatDeleteBatch->setCustomColors(sf::Color(255, 228, 230), sf::Color(254, 205, 211), sf::Color(244, 63, 94), sf::Color(255, 241, 242));
     btnSeatDeleteBatch->setOutline(1.f, sf::Color(254, 205, 211));
     btnSeatDeleteBatch->setTextColor(sf::Color(225, 29, 72));
@@ -1533,7 +1483,7 @@ void CinemaUIApp::setupSeatsView() {
         ButtonStyle::Ghost,
         8.f
     ));
-    btnSeatResetForm->setFontSize(12);
+    btnSeatResetForm->setFontSize(Theme::scaleFont(13));
     btnSeatResetForm->setCustomColors(sf::Color::White, sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color::White);
     btnSeatResetForm->setOutline(1.f, sf::Color(203, 213, 225));
     btnSeatResetForm->setTextColor(sf::Color(51, 65, 85));
@@ -1544,16 +1494,18 @@ void CinemaUIApp::setupSeatsView() {
     });
 
     // =========================================================
-    // TAB 2 CONTROLS (LOẠI GHẾ & ĐƠN GIÁ)
+    // TAB 2 CONTROLS (LOẠI GHẾ & ĐƠN GIÁ) — single-row header buttons
     // =========================================================
+    float syncBtnW = 128.f;
+    float addTypeW = 172.f;
     btnSeatAddNewType = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "+ Thêm Loại Ghế Mới",
-        sf::Vector2f(rightColX + rightColW - 435.f, 68.f),
-        sf::Vector2f(165.f, 36.f),
+        sf::Vector2f(hdrRight - syncBtnW - 12.f - addTypeW, 66.f),
+        sf::Vector2f(addTypeW, 36.f),
         ButtonStyle::Primary,
         8.f
     ));
-    btnSeatAddNewType->setFontSize(12);
+    btnSeatAddNewType->setFontSize(Theme::scaleFont(12));
     btnSeatAddNewType->setCustomColors(sf::Color(2, 132, 199), sf::Color(3, 105, 161), sf::Color(7, 89, 133), sf::Color(224, 242, 254));
     btnSeatAddNewType->setTextColor(sf::Color::White);
     btnSeatAddNewType->setOnClick([this]() {
@@ -1562,7 +1514,7 @@ void CinemaUIApp::setupSeatsView() {
         snprintf(codeBuf, sizeof(codeBuf), "SEAT-NEW-%02d", static_cast<int>(seatTypeList.size()) + 1);
         seatFormTypeCode = codeBuf;
         if (inputSeatTypeName) inputSeatTypeName->setText("");
-        if (inputSeatTypePrice) inputSeatTypePrice->setText("100000");
+        if (inputSeatTypePrice) inputSeatTypePrice->setText(formatSeatPriceVN(100000.0));
         if (inputSeatTypeDesc) inputSeatTypeDesc->setText("");
         seatTypeColorIdx = 0;
         seatTypeSaleActive = true;
@@ -1570,36 +1522,22 @@ void CinemaUIApp::setupSeatsView() {
 
     btnSeatExportPricing = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "Xuất Biểu Giá",
-        sf::Vector2f(rightColX + rightColW - 260.f, 68.f),
-        sf::Vector2f(125.f, 36.f),
+        sf::Vector2f(-500.f, -500.f),
+        sf::Vector2f(10.f, 10.f),
         ButtonStyle::Ghost,
         8.f
     ));
-    btnSeatExportPricing->setFontSize(12);
-    btnSeatExportPricing->setCustomColors(sf::Color(51, 65, 85), sf::Color(71, 85, 105), sf::Color(30, 41, 59), sf::Color(51, 65, 85));
-    btnSeatExportPricing->setOutline(1.f, sf::Color(100, 116, 139));
-    btnSeatExportPricing->setTextColor(sf::Color::White);
-    btnSeatExportPricing->setOnClick([this]() {
-        std::ofstream out("reports/BieuGiaGhe_CineOS.csv");
-        if (out.is_open()) {
-            out << "\xEF\xBB\xBF";
-            out << "Mã Loại,Tên Loại,Giá Cơ Bản (VNĐ),Mô Tả\n";
-            for (const auto& st : seatTypeList) {
-                out << st.maLoai << "," << st.tenLoai << "," << static_cast<long long>(st.donGia) << ",\"" << st.moTa << "\"\n";
-            }
-            out.close();
-            if (confirmPopup) confirmPopup->show("THÀNH CÔNG", "Đã xuất bảng biểu giá ra reports/BieuGiaGhe_CineOS.csv thành công!", ButtonStyle::Primary, "Đóng", "");
-        }
-    });
+    btnSeatExportPricing->setVisible(false);
+    btnSeatExportPricing->setEnabled(false);
 
     btnSeatPriceHistory = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "Đồng Bộ Giá",
-        sf::Vector2f(rightColX + rightColW - 125.f, 68.f),
-        sf::Vector2f(115.f, 36.f),
+        sf::Vector2f(hdrRight - syncBtnW, 66.f),
+        sf::Vector2f(syncBtnW, 36.f),
         ButtonStyle::Ghost,
         8.f
     ));
-    btnSeatPriceHistory->setFontSize(12);
+    btnSeatPriceHistory->setFontSize(Theme::scaleFont(12));
     btnSeatPriceHistory->setCustomColors(sf::Color(245, 158, 11), sf::Color(217, 119, 6), sf::Color(180, 83, 9), sf::Color(245, 158, 11));
     btnSeatPriceHistory->setTextColor(sf::Color::White);
     btnSeatPriceHistory->setOnClick([this]() {
@@ -1622,27 +1560,28 @@ void CinemaUIApp::setupSeatsView() {
         if (confirmPopup) confirmPopup->show("ĐỒNG BỘ THÀNH CÔNG", "Đã đồng bộ bảng giá mới nhất cho " + std::to_string(syncCnt) + " ghế toàn cụm rạp!", ButtonStyle::Primary, "Đóng", "");
     });
 
+    // Search & filter inside Left Card toolbar (cardY = 186, toolbarY = 240)
     seatTypeSearchInput = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(leftColX, 182.f),
-        sf::Vector2f(380.f, 36.f),
-        "Tìm nhanh: Tìm theo tên loại ghế, phân hạng...",
-        13
+        sf::Vector2f(leftColX + 20.f, 240.f),
+        sf::Vector2f(560.f, 36.f),
+        "Tìm theo tên loại ghế, mã phân hạng...",
+        Theme::scaleFont(13)
     ));
-    seatTypeSearchInput->setColors(sf::Color::White, softInputBorder, focusBlue, sf::Color(15, 23, 42), sf::Color(148, 163, 184));
-    seatTypeSearchInput->setCornerRadius(10.f);
-    seatTypeSearchInput->setTextInset(34.f);
+    seatTypeSearchInput->setColors(sf::Color(248, 250, 252), softInputBorder, focusBlue, sf::Color(15, 23, 42), sf::Color(148, 163, 184));
+    seatTypeSearchInput->setCornerRadius(8.f);
+    seatTypeSearchInput->setTextInset(32.f);
 
     std::vector<std::string> filterOpts = {"Tất cả loại ghế"};
     for (const auto& st : seatTypeList) {
         filterOpts.push_back(st.tenLoai);
     }
     seatTypeFilterDropdown = std::unique_ptr<DropdownBox>(new DropdownBox(
-        sf::Vector2f(leftColX + 570.f, 182.f),
-        sf::Vector2f(260.f, 36.f),
+        sf::Vector2f(leftColX + 592.f, 240.f),
+        sf::Vector2f(leftColW - 612.f, 36.f),
         filterOpts,
         0
     ));
-    seatTypeFilterDropdown->setFontSize(12);
+    seatTypeFilterDropdown->setFontSize(Theme::scaleFont(13));
     seatTypeFilterDropdown->setLightStyle(true);
     seatTypeFilterDropdown->setMaxVisibleItems(6);
     seatTypeFilterDropdown->setOnSelect([this](int idx, const std::string& val) {
@@ -1650,84 +1589,80 @@ void CinemaUIApp::setupSeatsView() {
         seatTypeFilterIdx = idx;
     });
 
-    // Right Form Inputs (Tab 2)
+    // Right Form Inputs (Tab 2, cardY = 186, balanced spacing hugging content height)
     inputSeatTypeName = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(rightColX + 24.f, 290.f),
-        sf::Vector2f(rightColW - 48.f, 40.f),
+        sf::Vector2f(rightColX + 24.f, 258.f),
+        sf::Vector2f(rightColW - 48.f, 36.f),
         "Nhập tên loại ghế (Standard, VIP...)",
-        13
+        Theme::SizeBody
     ));
     inputSeatTypeName->setColors(softInputBg, softInputBorder, focusBlue, sf::Color(15, 23, 42), sf::Color(148, 163, 184));
     inputSeatTypeName->setCornerRadius(8.f);
 
-    float priceInputW = rightColW - 48.f - 82.f;
+    float priceInputW = rightColW - 48.f - 84.f;
     inputSeatTypePrice = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(rightColX + 24.f, 414.f),
-        sf::Vector2f(priceInputW, 40.f),
-        "100000",
-        14
+        sf::Vector2f(rightColX + 24.f, 388.f),
+        sf::Vector2f(priceInputW, 36.f),
+        "100.000",
+        Theme::scaleFont(14)
     ));
     inputSeatTypePrice->setColors(softInputBg, softInputBorder, focusBlue, sf::Color(3, 105, 161), sf::Color(148, 163, 184));
     inputSeatTypePrice->setCornerRadius(8.f);
-    inputSeatTypePrice->setRightInset(20.f);
+    inputSeatTypePrice->setRightInset(24.f);
 
     btnSeatPriceMinus = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "-",
-        sf::Vector2f(rightColX + 24.f + priceInputW + 8.f, 414.f),
-        sf::Vector2f(34.f, 40.f),
+        sf::Vector2f(rightColX + 24.f + priceInputW + 6.f, 388.f),
+        sf::Vector2f(36.f, 36.f),
         ButtonStyle::Ghost,
         8.f
     ));
-    btnSeatPriceMinus->setFontSize(16);
+    btnSeatPriceMinus->setFontSize(Theme::scaleFont(16));
     btnSeatPriceMinus->setCustomColors(sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(203, 213, 225), sf::Color(226, 232, 240));
+    btnSeatPriceMinus->setOutline(1.f, sf::Color(226, 232, 240));
     btnSeatPriceMinus->setTextColor(sf::Color(15, 23, 42));
     btnSeatPriceMinus->setOnClick([this]() {
         if (!inputSeatTypePrice) return;
-        std::string cur = inputSeatTypePrice->getText();
-        double p = 0.0;
-        try { p = std::stod(cur); } catch (...) {}
+        double p = parseSeatPriceVN(inputSeatTypePrice->getText());
         p = std::max(0.0, p - 10000.0);
-        long long lp = static_cast<long long>(std::round(p));
-        inputSeatTypePrice->setText(std::to_string(lp));
+        inputSeatTypePrice->setText(formatSeatPriceVN(p));
     });
 
     btnSeatPricePlus = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "+",
-        sf::Vector2f(rightColX + 24.f + priceInputW + 48.f, 414.f),
-        sf::Vector2f(34.f, 40.f),
+        sf::Vector2f(rightColX + 24.f + priceInputW + 48.f, 388.f),
+        sf::Vector2f(36.f, 36.f),
         ButtonStyle::Ghost,
         8.f
     ));
-    btnSeatPricePlus->setFontSize(16);
+    btnSeatPricePlus->setFontSize(Theme::scaleFont(16));
     btnSeatPricePlus->setCustomColors(sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(203, 213, 225), sf::Color(226, 232, 240));
+    btnSeatPricePlus->setOutline(1.f, sf::Color(226, 232, 240));
     btnSeatPricePlus->setTextColor(sf::Color(15, 23, 42));
     btnSeatPricePlus->setOnClick([this]() {
         if (!inputSeatTypePrice) return;
-        std::string cur = inputSeatTypePrice->getText();
-        double p = 0.0;
-        try { p = std::stod(cur); } catch (...) {}
+        double p = parseSeatPriceVN(inputSeatTypePrice->getText());
         p += 10000.0;
-        long long lp = static_cast<long long>(std::round(p));
-        inputSeatTypePrice->setText(std::to_string(lp));
+        inputSeatTypePrice->setText(formatSeatPriceVN(p));
     });
 
     inputSeatTypeDesc = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(rightColX + 24.f, 558.f),
-        sf::Vector2f(rightColW - 48.f, 56.f),
-        "Mô tả trải nghiệm & tiện ích ghế...",
-        12
+        sf::Vector2f(-500.f, -500.f),
+        sf::Vector2f(10.f, 10.f),
+        "",
+        Theme::scaleFont(12)
     ));
-    inputSeatTypeDesc->setColors(softInputBg, softInputBorder, focusBlue, sf::Color(30, 41, 59), sf::Color(148, 163, 184));
-    inputSeatTypeDesc->setCornerRadius(8.f);
+    inputSeatTypeDesc->setVisible(false);
+    inputSeatTypeDesc->setEnabled(false);
 
     btnSeatTypeAdd = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "+ Thêm loại",
-        sf::Vector2f(rightColX + 24.f, 686.f),
-        sf::Vector2f(halfW, 38.f),
+        sf::Vector2f(rightColX + 24.f, 578.f),
+        sf::Vector2f(halfW, 36.f),
         ButtonStyle::Success,
         8.f
     ));
-    btnSeatTypeAdd->setFontSize(13);
+    btnSeatTypeAdd->setFontSize(Theme::scaleFont(14));
     btnSeatTypeAdd->setCustomColors(sf::Color(16, 185, 129), sf::Color(5, 150, 105), sf::Color(4, 120, 87), sf::Color(209, 250, 229));
     btnSeatTypeAdd->setTextColor(sf::Color::White);
     btnSeatTypeAdd->setOnClick([this]() {
@@ -1738,8 +1673,8 @@ void CinemaUIApp::setupSeatsView() {
             if (confirmPopup) confirmPopup->show("LỖI DỮ LIỆU", "Vui lòng nhập tên loại ghế!", ButtonStyle::Danger, "Đóng", "");
             return;
         }
-        double price = 0.0;
-        try { price = std::stod(pStr); } catch (...) { price = 100000.0; }
+        double price = parseSeatPriceVN(pStr);
+        if (price <= 0.0) price = 100000.0;
         std::vector<sf::Color> swatches = {
             sf::Color(14, 165, 233),
             sf::Color(245, 158, 11),
@@ -1784,12 +1719,12 @@ void CinemaUIApp::setupSeatsView() {
 
     btnSeatTypeUpdate = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "Cập nhật loại",
-        sf::Vector2f(rightColX + 24.f + halfW + 12.f, 686.f),
-        sf::Vector2f(halfW, 38.f),
+        sf::Vector2f(rightColX + 24.f + halfW + 12.f, 578.f),
+        sf::Vector2f(halfW, 36.f),
         ButtonStyle::Primary,
         8.f
     ));
-    btnSeatTypeUpdate->setFontSize(13);
+    btnSeatTypeUpdate->setFontSize(Theme::scaleFont(14));
     btnSeatTypeUpdate->setCustomColors(sf::Color(3, 105, 161), sf::Color(2, 132, 199), sf::Color(7, 89, 133), sf::Color(224, 242, 254));
     btnSeatTypeUpdate->setTextColor(sf::Color::White);
     btnSeatTypeUpdate->setOnClick([this]() {
@@ -1798,8 +1733,8 @@ void CinemaUIApp::setupSeatsView() {
         std::string pStr = inputSeatTypePrice ? inputSeatTypePrice->getText() : "0";
         std::string desc = inputSeatTypeDesc ? inputSeatTypeDesc->getText() : "";
         if (name.empty()) return;
-        double price = 0.0;
-        try { price = std::stod(pStr); } catch (...) { price = 100000.0; }
+        double price = parseSeatPriceVN(pStr);
+        if (price <= 0.0) price = 100000.0;
         std::vector<sf::Color> swatches = {
             sf::Color(14, 165, 233),
             sf::Color(245, 158, 11),
@@ -1858,12 +1793,12 @@ void CinemaUIApp::setupSeatsView() {
 
     btnSeatTypeDelete = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "Xóa loại",
-        sf::Vector2f(rightColX + 24.f, 732.f),
+        sf::Vector2f(rightColX + 24.f, 622.f),
         sf::Vector2f(halfW, 36.f),
         ButtonStyle::Danger,
         8.f
     ));
-    btnSeatTypeDelete->setFontSize(12);
+    btnSeatTypeDelete->setFontSize(Theme::scaleFont(14));
     btnSeatTypeDelete->setCustomColors(sf::Color(255, 228, 230), sf::Color(254, 205, 211), sf::Color(239, 68, 68), sf::Color(254, 242, 242));
     btnSeatTypeDelete->setTextColor(sf::Color(220, 38, 38));
     btnSeatTypeDelete->setOnClick([this]() {
@@ -1904,12 +1839,12 @@ void CinemaUIApp::setupSeatsView() {
 
     btnSeatTypeReset = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "Đặt lại form",
-        sf::Vector2f(rightColX + 24.f + halfW + 12.f, 732.f),
+        sf::Vector2f(rightColX + 24.f + halfW + 12.f, 622.f),
         sf::Vector2f(halfW, 36.f),
         ButtonStyle::Ghost,
         8.f
     ));
-    btnSeatTypeReset->setFontSize(12);
+    btnSeatTypeReset->setFontSize(Theme::scaleFont(13));
     btnSeatTypeReset->setCustomColors(sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(203, 213, 225), sf::Color(241, 245, 249));
     btnSeatTypeReset->setOutline(1.f, sf::Color(226, 232, 240));
     btnSeatTypeReset->setTextColor(sf::Color(51, 65, 85));
@@ -1972,44 +1907,26 @@ void CinemaUIApp::renderSeatsView() {
     // 2. DARK NAVY HERO BANNER (y = 50, h = 82)
     // =========================================================
     float headerY = 50.f;
-    float headerH = 82.f;
+    float headerH = 68.f;
     RoundedRectRenderer::render(window, sf::Vector2f(leftColX, headerY), sf::Vector2f(fullW, headerH), 12.f, sf::Color(30, 41, 59));
 
-    // 2x2 Blue Grid Icon
+    // 2x2 Blue Grid Icon (vertically centered in header)
     for (int r = 0; r < 2; ++r) {
         for (int c = 0; c < 2; ++c) {
-            RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 22.f + c * 11.f, headerY + 18.f + r * 11.f), sf::Vector2f(8.f, 8.f), 2.f, sf::Color(56, 189, 248));
+            RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 22.f + c * 11.f, headerY + 24.f + r * 11.f), sf::Vector2f(8.f, 8.f), 2.f, sf::Color(56, 189, 248));
         }
     }
 
-    sf::Text tHeroTitle(toSfString("QUẢN LÝ GHẾ"), Theme::FontPrimary, 21);
+    sf::Text tHeroTitle(toSfString("QUẢN LÝ GHẾ"), Theme::FontPrimary, Theme::scaleFont(21));
     tHeroTitle.setStyle(sf::Text::Bold);
     tHeroTitle.setFillColor(sf::Color::White);
-    tHeroTitle.setPosition(leftColX + 54.f, headerY + 12.f);
+    tHeroTitle.setPosition(leftColX + 54.f, headerY + 20.f);
     window.draw(tHeroTitle);
 
-    // [ROOM ARCHITECT] Badge (Generous width so text never touches outline)
-    float archX = leftColX + 54.f + tHeroTitle.getLocalBounds().width + 16.f;
-    sf::Text tArch(toSfString("ROOM ARCHITECT"), Theme::FontPrimary, 10);
-    tArch.setStyle(sf::Text::Bold);
-    tArch.setFillColor(sf::Color(125, 211, 252));
-    float archW = tArch.getLocalBounds().width + 26.f;
-    RoundedRectRenderer::render(window, sf::Vector2f(archX, headerY + 15.f), sf::Vector2f(archW, 24.f), 12.f, sf::Color(3, 105, 161, 180), 1.f, sf::Color(56, 189, 248));
-    tArch.setPosition(archX + (archW - tArch.getLocalBounds().width) / 2.f - tArch.getLocalBounds().left, headerY + 20.f);
-    window.draw(tArch);
-
-    sf::Text tHeroSub(toSfString("Quản lý ghế theo phòng, bố cục hàng loạt và phân loại giá"), Theme::FontPrimary, 12);
-    tHeroSub.setFillColor(sf::Color(148, 163, 184));
-    tHeroSub.setPosition(leftColX + 54.f, headerY + 48.f);
-    window.draw(tHeroSub);
-
     if (seatSubTab == 0) {
-        if (btnSeatCopyLayout) btnSeatCopyLayout->draw(window);
-        if (btnSeatExportMap) btnSeatExportMap->draw(window);
         if (btnSeatAddRowQuick) btnSeatAddRowQuick->draw(window);
     } else {
         if (btnSeatAddNewType) btnSeatAddNewType->draw(window);
-        if (btnSeatExportPricing) btnSeatExportPricing->draw(window);
         if (btnSeatPriceHistory) btnSeatPriceHistory->draw(window);
     }
 
@@ -2029,7 +1946,7 @@ void CinemaUIApp::renderSeatsView() {
     // Tab 0 Label & Active Indicator (NO numbers on tab buttons)
     RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 24.f, subBarY + 11.f), sf::Vector2f(14.f, 14.f), 3.f,
                                 tab0Active ? sf::Color(2, 132, 199) : sf::Color(148, 163, 184));
-    sf::Text tTab0(toSfString("Thiết lập sơ đồ ghế"), Theme::FontPrimary, 13);
+    sf::Text tTab0(toSfString("Thiết lập sơ đồ ghế"), Theme::FontPrimary, Theme::scaleFont(13));
     tTab0.setStyle(sf::Text::Bold);
     tTab0.setFillColor(tab0Active ? sf::Color(2, 132, 199) : sf::Color(100, 116, 139));
     tTab0.setPosition(leftColX + 46.f, subBarY + 9.f);
@@ -2041,7 +1958,7 @@ void CinemaUIApp::renderSeatsView() {
     // Tab 1 Label & Active Indicator (NO numbers on tab buttons)
     RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 218.f, subBarY + 11.f), sf::Vector2f(14.f, 14.f), 3.f,
                                 tab1Active ? sf::Color(2, 132, 199) : sf::Color(148, 163, 184));
-    sf::Text tTab1(toSfString("Loại ghế & đơn giá"), Theme::FontPrimary, 13);
+    sf::Text tTab1(toSfString("Loại ghế & đơn giá"), Theme::FontPrimary, Theme::scaleFont(13));
     tTab1.setStyle(sf::Text::Bold);
     tTab1.setFillColor(tab1Active ? sf::Color(2, 132, 199) : sf::Color(100, 116, 139));
     tTab1.setPosition(leftColX + 240.f, subBarY + 9.f);
@@ -2050,108 +1967,33 @@ void CinemaUIApp::renderSeatsView() {
         RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 210.f, subBarY + subBarH - 3.f), sf::Vector2f(176.f, 3.f), 1.5f, sf::Color(2, 132, 199));
     }
 
-    // Right Statistical Metrics (Read-only, linked directly to SQLite data)
+    // Compute room capacity slots used (for distribution bar on Tab 0)
+    // Note: "Độ phủ rạp" and "Kích thước" metrics are intentionally omitted from the top tab bar on both tabs.
     int roomCapSlotsUsed = 0;
     for (const auto& s : roomSeats) roomCapSlotsUsed += getSeatCapacitySlots(s);
-    float maxGridCap = static_cast<float>(std::max(1, maxColInRoom * numRowsInRoom));
-    float coveragePct = std::min(100.f, (static_cast<float>(roomCapSlotsUsed) / maxGridCap) * 100.f);
-    if (roomCapSlotsUsed >= 130 && coveragePct < 80.f) coveragePct = 88.5f;
-    char covBuf[64];
-    snprintf(covBuf, sizeof(covBuf), "Độ phủ rạp: %.1f%%", coveragePct);
-
-    sf::CircleShape dotCov(3.5f);
-    dotCov.setFillColor(sf::Color(2, 132, 199));
-    dotCov.setPosition(leftColX + 860.f, subBarY + 15.f);
-    window.draw(dotCov);
-    sf::Text tCov(toSfString(covBuf), Theme::FontPrimary, 11);
-    tCov.setStyle(sf::Text::Bold);
-    tCov.setFillColor(sf::Color(51, 65, 85));
-    tCov.setPosition(leftColX + 872.f, subBarY + 11.f);
-    window.draw(tCov);
-
-    char dimBuf[64];
-    snprintf(dimBuf, sizeof(dimBuf), "Kích thước: %d Cột × %d Hàng", maxColInRoom, numRowsInRoom);
-    sf::CircleShape dotDim(3.5f);
-    dotDim.setFillColor(sf::Color(14, 165, 233));
-    dotDim.setPosition(leftColX + 1020.f, subBarY + 15.f);
-    window.draw(dotDim);
-    sf::Text tDim(toSfString(dimBuf), Theme::FontPrimary, 11);
-    tDim.setStyle(sf::Text::Bold);
-    tDim.setFillColor(sf::Color(51, 65, 85));
-    tDim.setPosition(leftColX + 1032.f, subBarY + 11.f);
-    window.draw(tDim);
-
-    // [SMPTE - 35°] Badge
-    sf::Text tSmpte(toSfString("SMPTE - 35°"), Theme::FontPrimary, 11);
-    tSmpte.setStyle(sf::Text::Bold);
-    tSmpte.setFillColor(sf::Color(30, 41, 59));
-    float smpteW = tSmpte.getLocalBounds().width + 24.f;
-    float smpteX = leftColX + fullW - smpteW - 16.f;
-    RoundedRectRenderer::render(window, sf::Vector2f(smpteX, subBarY + 7.f), sf::Vector2f(smpteW, 24.f), 6.f, sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
-    tSmpte.setPosition(smpteX + (smpteW - tSmpte.getLocalBounds().width) / 2.f - tSmpte.getLocalBounds().left, subBarY + 11.f);
-    window.draw(tSmpte);
 
     // =========================================================
     // 4. MAIN CONTENT BY SUB-TAB
     // =========================================================
     if (seatSubTab == 0) {
         // ---------------------------------------------------------
-        // SUB-TAB 0: THIẾT LẬP SƠ ĐỒ GHẾ (MATCHING REFERENCE MOCKUP)
+        // SUB-TAB 0: THIẾT LẬP SƠ ĐỒ GHẾ
         // ---------------------------------------------------------
         float mapCardY = 182.f;
         float mapCardH = 456.f;
         RoundedRectRenderer::render(window, sf::Vector2f(leftColX, mapCardY), sf::Vector2f(leftColW, mapCardH), 14.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
 
-        // Card Header: "Khán phòng: Standard 01" + [Tỉ lệ 1:1 Live]
-        sf::Text tHallTitle(toSfString("Khán phòng: " + curRoomName + " (" + curRoomTech + ")"), Theme::FontPrimary, 15);
+        // Clean Card Header: "Khán phòng: ..." (no 1:1 Live badge, no 3D/2D/POV/zoom toolbar)
+        sf::Text tHallTitle(toSfString("Khán phòng: " + curRoomName + " (" + curRoomTech + ")"), Theme::FontPrimary, Theme::scaleFont(15));
         tHallTitle.setStyle(sf::Text::Bold);
         tHallTitle.setFillColor(sf::Color(15, 23, 42));
         tHallTitle.setPosition(leftColX + 24.f, mapCardY + 14.f);
         window.draw(tHallTitle);
 
-        float liveBadgeX = leftColX + 24.f + tHallTitle.getLocalBounds().width + 14.f;
-        sf::Text tLive(toSfString("Tỉ lệ 1:1 Live"), Theme::FontPrimary, 11);
-        tLive.setStyle(sf::Text::Bold);
-        tLive.setFillColor(sf::Color(2, 132, 199));
-        float liveW = tLive.getLocalBounds().width + 22.f;
-        RoundedRectRenderer::render(window, sf::Vector2f(liveBadgeX, mapCardY + 14.f), sf::Vector2f(liveW, 22.f), 6.f, sf::Color(224, 242, 254));
-        tLive.setPosition(liveBadgeX + (liveW - tLive.getLocalBounds().width) / 2.f - tLive.getLocalBounds().left, mapCardY + 17.f);
-        window.draw(tLive);
-
-        // View & Zoom Toolbar Container (toolbarY = 224.f)
-        RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 24.f, 224.f), sf::Vector2f(404.f, 30.f), 8.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
-
-        auto styleViewBtn = [&](std::unique_ptr<RoundRectButton>& btn, bool active) {
-            if (!btn) return;
-            if (active) {
-                btn->setCustomColors(sf::Color(224, 242, 254), sf::Color(186, 230, 253), sf::Color(125, 211, 252), sf::Color(224, 242, 254));
-                btn->setTextColor(sf::Color(3, 105, 161));
-            } else {
-                btn->setCustomColors(sf::Color::Transparent, sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color::Transparent);
-                btn->setTextColor(sf::Color(71, 85, 105));
-            }
-            btn->draw(window);
-        };
-        styleViewBtn(btnSeatView3D, seatViewMode == 0);
-        styleViewBtn(btnSeatView2D, seatViewMode == 1);
-        styleViewBtn(btnSeatViewPOV, seatViewMode == 2);
-
-        if (btnSeatZoomOut) btnSeatZoomOut->draw(window);
-        char zmBuf[16];
-        snprintf(zmBuf, sizeof(zmBuf), "%d%%", static_cast<int>(std::round(seatZoomLevel * 100.f)));
-        sf::Text tZoomPct(toSfString(zmBuf), Theme::FontPrimary, 11);
-        tZoomPct.setStyle(sf::Text::Bold);
-        tZoomPct.setFillColor(sf::Color(30, 41, 59));
-        tZoomPct.setPosition(leftColX + 322.f, 231.f);
-        window.draw(tZoomPct);
-
-        if (btnSeatZoomIn) btnSeatZoomIn->draw(window);
-        if (btnSeatZoomReset) btnSeatZoomReset->draw(window);
-
-        // Glowing Orange Curved Screen Banner (matching media_1794677546630_c74f54be.jpg)
+        // Glowing Orange Curved Screen Banner (more spacious without the toolbar)
         float scrW = 520.f;
         float scrX = leftColX + (leftColW - scrW) / 2.f;
-        float scrY = mapCardY + 80.f; // 262.f
+        float scrY = mapCardY + 56.f;
 
         RoundedRectRenderer::render(window, sf::Vector2f(scrX - 24.f, scrY - 6.f), sf::Vector2f(scrW + 48.f, 20.f), 10.f, sf::Color(255, 247, 237));
         RoundedRectRenderer::render(window, sf::Vector2f(scrX - 10.f, scrY - 3.f), sf::Vector2f(scrW + 20.f, 13.f), 6.f, sf::Color(255, 237, 213));
@@ -2161,7 +2003,7 @@ void CinemaUIApp::renderSeatsView() {
         float scrPillW = 126.f;
         float scrPillX = leftColX + (leftColW - scrPillW) / 2.f;
         RoundedRectRenderer::render(window, sf::Vector2f(scrPillX, scrY + 12.f), sf::Vector2f(scrPillW, 22.f), 11.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
-        sf::Text tScr(toSfString("MÀN HÌNH"), Theme::FontPrimary, 10);
+        sf::Text tScr(toSfString("MÀN HÌNH"), Theme::FontPrimary, Theme::scaleFont(10));
         tScr.setStyle(sf::Text::Bold);
         tScr.setFillColor(sf::Color(71, 85, 105));
         tScr.setPosition(scrPillX + 22.f, scrY + 16.f);
@@ -2182,11 +2024,9 @@ void CinemaUIApp::renderSeatsView() {
         int actualSeatsCount = static_cast<int>(roomSeats.size());
         int actualCapSlots = roomCapSlotsUsed;
 
-        // Non-blocking capacity status badge on Auditorium Card Header (top right)
+        // Non-blocking capacity status badge on Auditorium Card Header (top right) — consistent slot count
         if (expectedCap > 0) {
-            std::string capBadgeStr = (actualCapSlots != actualSeatsCount)
-                ? ("Sức chứa: " + std::to_string(actualCapSlots) + " / " + std::to_string(expectedCap) + " chỗ (" + std::to_string(actualSeatsCount) + " ghế)")
-                : ("Sức chứa: " + std::to_string(actualCapSlots) + " / " + std::to_string(expectedCap) + " ghế");
+            std::string capBadgeStr = "Sức chứa: " + std::to_string(actualCapSlots) + " / " + std::to_string(expectedCap) + " chỗ";
             sf::Color capBg(220, 252, 231);
             sf::Color capFg(21, 128, 61);
             if (actualCapSlots < expectedCap) {
@@ -2196,7 +2036,7 @@ void CinemaUIApp::renderSeatsView() {
                 capBg = sf::Color(254, 226, 226);
                 capFg = sf::Color(185, 28, 28);
             }
-            sf::Text tCapPill(toSfString(capBadgeStr), Theme::FontPrimary, 11);
+            sf::Text tCapPill(toSfString(capBadgeStr), Theme::FontPrimary, Theme::scaleFont(11));
             tCapPill.setStyle(sf::Text::Bold);
             tCapPill.setFillColor(capFg);
             float cpW = tCapPill.getLocalBounds().width + 22.f;
@@ -2213,7 +2053,7 @@ void CinemaUIApp::renderSeatsView() {
             float alertY = mapCardY + 160.f;
             RoundedRectRenderer::render(window, sf::Vector2f(alertX, alertY), sf::Vector2f(alertW, alertH), 12.f, sf::Color(248, 250, 252), 1.2f, sf::Color(203, 213, 225));
 
-            sf::Text tWarnTitle(toSfString("PHÒNG CHIẾU CHƯA CÓ SƠ ĐỒ GHẾ"), Theme::FontPrimary, 14);
+            sf::Text tWarnTitle(toSfString("PHÒNG CHIẾU CHƯA CÓ SƠ ĐỒ GHẾ"), Theme::FontPrimary, Theme::scaleFont(14));
             tWarnTitle.setStyle(sf::Text::Bold);
             tWarnTitle.setFillColor(sf::Color(51, 65, 85));
             sf::FloatRect wtb = tWarnTitle.getLocalBounds();
@@ -2221,7 +2061,7 @@ void CinemaUIApp::renderSeatsView() {
             window.draw(tWarnTitle);
 
             std::string warnDesc = "Phòng chiếu này hiện chưa có ghế nào được thiết lập (Định mức sức chứa: " + std::to_string(expectedCap) + " ghế).\nHãy sử dụng khung 'Tạo ghế hàng loạt' bên phải hoặc nút '+ Thêm hàng nhanh' để tạo ghế.";
-            sf::Text tWarnDesc(toSfString(warnDesc), Theme::FontPrimary, 12);
+            sf::Text tWarnDesc(toSfString(warnDesc), Theme::FontPrimary, Theme::scaleFont(12));
             tWarnDesc.setFillColor(sf::Color(100, 116, 139));
             sf::FloatRect wdb = tWarnDesc.getLocalBounds();
             tWarnDesc.setPosition(alertX + (alertW - wdb.width) / 2.f - wdb.left, alertY + 56.f);
@@ -2234,7 +2074,7 @@ void CinemaUIApp::renderSeatsView() {
         for (const auto& box : mapBoxes) {
             if (box.rowChar != lastRowDrawn) {
                 lastRowDrawn = box.rowChar;
-                sf::Text rTxt(toSfString(std::string(1, box.rowChar)), Theme::FontPrimary, 11);
+                sf::Text rTxt(toSfString(std::string(1, box.rowChar)), Theme::FontPrimary, Theme::scaleFont(11));
                 rTxt.setStyle(sf::Text::Bold);
                 rTxt.setFillColor(sf::Color(30, 41, 59));
                 rTxt.setPosition(box.bounds.left - 24.f, box.bounds.top + 3.f);
@@ -2327,7 +2167,7 @@ void CinemaUIApp::renderSeatsView() {
             backrest.setFillColor(seatAccent);
             window.draw(backrest);
 
-            sf::Text sNum(toSfString(box.label), Theme::FontPrimary, 10);
+            sf::Text sNum(toSfString(box.label), Theme::FontPrimary, Theme::scaleFont(10));
             sNum.setStyle(sf::Text::Bold);
             sNum.setFillColor(seatTxtCol);
             sf::FloatRect nb = sNum.getLocalBounds();
@@ -2336,25 +2176,35 @@ void CinemaUIApp::renderSeatsView() {
             window.draw(sNum);
         }
 
-        // Bottom Legend inside Auditorium Card (matching 6 items in media_1794677546630_c74f54be.jpg)
-        float legY1 = mapCardY + mapCardH - 42.f;
-        float legY2 = mapCardY + mapCardH - 20.f;
-
-        struct LegItem { std::string label; sf::Color fill; sf::Color brd; float w; float x; float y; };
+        // Single-row balanced Legend inside Auditorium Card (all 6 items cleanly on 1 line)
+        float legY = mapCardY + mapCardH - 28.f;
+        struct LegItem { std::string label; sf::Color fill; sf::Color brd; float w; };
         std::vector<LegItem> legs = {
-            {"Ghế đã bán",   sf::Color(203, 213, 225), sf::Color(148, 163, 184), 16.f, leftColX + 165.f, legY1},
-            {"Ghế đang chọn", sf::Color(249, 115, 22),  sf::Color(234, 88, 12),   16.f, leftColX + 275.f, legY1},
-            {"Ghế VIP",      sf::Color(255, 251, 235), sf::Color(245, 158, 11),  16.f, leftColX + 400.f, legY1},
-            {"Ghế đơn",      sf::Color::White,         sf::Color(148, 163, 184), 16.f, leftColX + 495.f, legY1},
-            {"Ghế đôi",      sf::Color(248, 250, 252), sf::Color(2, 132, 199),   26.f, leftColX + 590.f, legY1},
-            {"Ghế ba / 4DX", sf::Color(255, 247, 237), sf::Color(249, 115, 22),  30.f, leftColX + 385.f, legY2}
+            {"Ghế đã bán",    sf::Color(203, 213, 225), sf::Color(148, 163, 184), 14.f},
+            {"Đang chọn",     sf::Color(249, 115, 22),  sf::Color(234, 88, 12),   14.f},
+            {"Ghế VIP",       sf::Color(255, 251, 235), sf::Color(245, 158, 11),  14.f},
+            {"Ghế đơn",       sf::Color::White,         sf::Color(148, 163, 184), 14.f},
+            {"Ghế đôi",       sf::Color(248, 250, 252), sf::Color(2, 132, 199),   22.f},
+            {"Ghế ba / 4DX",  sf::Color(255, 247, 237), sf::Color(249, 115, 22),  22.f}
         };
-        for (const auto& lg : legs) {
-            RoundedRectRenderer::render(window, sf::Vector2f(lg.x, lg.y), sf::Vector2f(lg.w, 14.f), 3.f, lg.fill, 1.2f, lg.brd);
-            sf::Text lt(toSfString(lg.label), Theme::FontPrimary, 11);
+        float legGap = 20.f;
+        float totalLegW = 0.f;
+        std::vector<float> itemW(legs.size(), 0.f);
+        for (size_t li = 0; li < legs.size(); ++li) {
+            sf::Text tmp(toSfString(legs[li].label), Theme::FontPrimary, Theme::scaleFont(11));
+            itemW[li] = legs[li].w + 6.f + tmp.getLocalBounds().width;
+            totalLegW += itemW[li];
+        }
+        totalLegW += legGap * static_cast<float>(legs.size() - 1);
+        float curLegX = leftColX + (leftColW - totalLegW) * 0.5f;
+        for (size_t li = 0; li < legs.size(); ++li) {
+            const auto& lg = legs[li];
+            RoundedRectRenderer::render(window, sf::Vector2f(curLegX, legY), sf::Vector2f(lg.w, 14.f), 3.f, lg.fill, 1.2f, lg.brd);
+            sf::Text lt(toSfString(lg.label), Theme::FontPrimary, Theme::scaleFont(11));
             lt.setFillColor(sf::Color(71, 85, 105));
-            lt.setPosition(lg.x + lg.w + 8.f, lg.y - 1.f);
+            lt.setPosition(curLegX + lg.w + 6.f, legY - 1.f);
             window.draw(lt);
+            curLegX += itemW[li] + legGap;
         }
         } // end capacityMismatch else
 
@@ -2365,31 +2215,22 @@ void CinemaUIApp::renderSeatsView() {
         float tblCardH = 276.f;
         RoundedRectRenderer::render(window, sf::Vector2f(leftColX, tblCardY), sf::Vector2f(leftColW, tblCardH), 14.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
 
-        sf::Text tTblHeader(toSfString("Danh sách ghế đã cấu hình"), Theme::FontPrimary, 15);
+        sf::Text tTblHeader(toSfString("Danh sách ghế đã cấu hình"), Theme::FontPrimary, Theme::scaleFont(15));
         tTblHeader.setStyle(sf::Text::Bold);
         tTblHeader.setFillColor(sf::Color(15, 23, 42));
-        tTblHeader.setPosition(leftColX + 24.f, tblCardY + 12.f);
+        tTblHeader.setPosition(leftColX + 24.f, tblCardY + 14.f);
         window.draw(tTblHeader);
 
-        sf::Text tTblSub(toSfString("Bảng tra cứu và chỉnh sửa thông số ghế ngồi chi tiết theo hàng"), Theme::FontPrimary, 11);
-        tTblSub.setFillColor(sf::Color(100, 116, 139));
-        tTblSub.setPosition(leftColX + 24.f, tblCardY + 32.f);
-        window.draw(tTblSub);
-
-        sf::Text tSearchLbl(toSfString("Tìm kiếm:"), Theme::FontPrimary, 12);
-        tSearchLbl.setStyle(sf::Text::Bold);
-        tSearchLbl.setFillColor(sf::Color(51, 65, 85));
-        tSearchLbl.setPosition(leftColX + leftColW - 314.f, tblCardY + 20.f);
-        window.draw(tSearchLbl);
-
-        if (seatSearchInput) seatSearchInput->draw(window);
-        // Magnifying glass inside search box
-        sf::CircleShape sGlass(4.5f);
-        sGlass.setFillColor(sf::Color::Transparent);
-        sGlass.setOutlineThickness(1.5f);
-        sGlass.setOutlineColor(sf::Color(148, 163, 184));
-        sGlass.setPosition(leftColX + leftColW - 236.f, 671.f);
-        window.draw(sGlass);
+        if (seatSearchInput) {
+            seatSearchInput->draw(window);
+            sf::Vector2f sp = seatSearchInput->getPosition();
+            sf::CircleShape sGlass(4.5f);
+            sGlass.setFillColor(sf::Color::Transparent);
+            sGlass.setOutlineThickness(1.5f);
+            sGlass.setOutlineColor(sf::Color(148, 163, 184));
+            sGlass.setPosition(sp.x + 10.f, sp.y + 10.f);
+            window.draw(sGlass);
+        }
 
         // Table Header Strip (thY = 700.f, h = 28.f) — All 5 columns centered
         float thY = tblCardY + 52.f;
@@ -2402,7 +2243,7 @@ void CinemaUIApp::renderSeatsView() {
         float colCenter5 = leftColX + 775.f; // THAO TÁC
 
         auto drawCenteredHeader = [&](const std::string& label, float cx) {
-            sf::Text th(toSfString(label), Theme::FontPrimary, 11);
+            sf::Text th(toSfString(label), Theme::FontPrimary, Theme::scaleFont(11));
             th.setStyle(sf::Text::Bold);
             th.setFillColor(sf::Color(100, 116, 139));
             sf::FloatRect b = th.getLocalBounds();
@@ -2430,7 +2271,7 @@ void CinemaUIApp::renderSeatsView() {
             std::string emptyMsg = roomSeats.empty()
                 ? "Phòng chiếu này chưa có ghế nào được cấu hình trong hệ thống."
                 : "Không tìm thấy ghế nào khớp với từ khóa tìm kiếm.";
-            sf::Text tNotice(toSfString(emptyMsg), Theme::FontPrimary, 12);
+            sf::Text tNotice(toSfString(emptyMsg), Theme::FontPrimary, Theme::scaleFont(12));
             tNotice.setFillColor(sf::Color(100, 116, 139));
             sf::FloatRect nb = tNotice.getLocalBounds();
             tNotice.setPosition(leftColX + (leftColW - nb.width) / 2.f, thY + 45.f);
@@ -2455,7 +2296,7 @@ void CinemaUIApp::renderSeatsView() {
                 window.draw(sep);
 
                 // Col 1: HÀNG (Centered)
-                sf::Text tr1(toSfString(std::string(1, rc)), Theme::FontPrimary, 12);
+                sf::Text tr1(toSfString(std::string(1, rc)), Theme::FontPrimary, Theme::scaleFont(12));
                 tr1.setStyle(sf::Text::Bold);
                 tr1.setFillColor(sf::Color(15, 23, 42));
                 sf::FloatRect b1 = tr1.getLocalBounds();
@@ -2464,7 +2305,7 @@ void CinemaUIApp::renderSeatsView() {
 
                 // Col 2: SỐ (Centered, e.g. "1" or "1 - 2")
                 std::string numStr = (c2 > c1) ? (std::to_string(c1) + " - " + std::to_string(c2)) : std::to_string(c1);
-                sf::Text tr2(toSfString(numStr), Theme::FontPrimary, 12);
+                sf::Text tr2(toSfString(numStr), Theme::FontPrimary, Theme::scaleFont(12));
                 tr2.setFillColor(sf::Color(51, 65, 85));
                 sf::FloatRect b2 = tr2.getLocalBounds();
                 tr2.setPosition(colCenter2 - b2.width / 2.f - b2.left, ry + 7.f);
@@ -2490,7 +2331,7 @@ void CinemaUIApp::renderSeatsView() {
                     pillTxt = sf::Color(194, 65, 12);
                 }
 
-                sf::Text tr3(toSfString(badgeLabel), Theme::FontPrimary, 11);
+                sf::Text tr3(toSfString(badgeLabel), Theme::FontPrimary, Theme::scaleFont(11));
                 tr3.setStyle(sf::Text::Bold);
                 tr3.setFillColor(pillTxt);
                 sf::FloatRect b3 = tr3.getLocalBounds();
@@ -2499,8 +2340,15 @@ void CinemaUIApp::renderSeatsView() {
                 tr3.setPosition(colCenter3 - b3.width / 2.f - b3.left, ry + 8.f);
                 window.draw(tr3);
 
-                // Col 4: GIÁ CƠ BẢN (Centered)
-                sf::Text tr4(toSfString(formatSeatPriceVN(s.getDonGiaGhe()) + " đ"), Theme::FontPrimary, 12);
+                // Col 4: GIÁ CƠ BẢN (Centered — synced with canonical seatTypeList price)
+                double dispSeatPrice = s.getDonGiaGhe();
+                for (const auto& stDef : seatTypeList) {
+                    if (stDef.tenLoai == s.getLoaiGhe()) {
+                        dispSeatPrice = stDef.donGia;
+                        break;
+                    }
+                }
+                sf::Text tr4(toSfString(formatSeatPriceVN(dispSeatPrice) + " đ"), Theme::FontPrimary, Theme::scaleFont(12));
                 tr4.setStyle(sf::Text::Bold);
                 tr4.setFillColor(sf::Color(15, 23, 42));
                 sf::FloatRect b4 = tr4.getLocalBounds();
@@ -2508,50 +2356,61 @@ void CinemaUIApp::renderSeatsView() {
                 window.draw(tr4);
 
                 // Col 5: THAO TÁC - Rounded Action Buttons matching Movie Management (Edit & Delete)
-                float btnSize = 24.f;
-                float editBtnX = colCenter5 - 28.f;
-                float editBtnY = ry + 3.5f;
+                float btnSize = 26.f;
+                float editBtnX = colCenter5 - 29.f;
+                float editBtnY = ry + (31.f - btnSize) * 0.5f;
                 bool hoverEdit = (mPos.x >= editBtnX && mPos.x <= editBtnX + btnSize && mPos.y >= editBtnY && mPos.y <= editBtnY + btnSize);
                 RoundedRectRenderer::render(window, sf::Vector2f(editBtnX, editBtnY), sf::Vector2f(btnSize, btnSize), 6.f,
                                             hoverEdit ? sf::Color(224, 242, 254) : sf::Color(241, 245, 249));
-                drawVectorPencil(window, editBtnX + 4.f, editBtnY + 4.f, hoverEdit ? sf::Color(2, 132, 199) : sf::Color(71, 85, 105));
+                sf::Sprite editSpr(Theme::getActionPencilTexture());
+                editSpr.setPosition(editBtnX, editBtnY);
+                window.draw(editSpr);
 
-                float delBtnX = colCenter5 + 4.f;
-                float delBtnY = ry + 3.5f;
+                float delBtnX = colCenter5 + 3.f;
+                float delBtnY = editBtnY;
                 bool hoverDel = (mPos.x >= delBtnX && mPos.x <= delBtnX + btnSize && mPos.y >= delBtnY && mPos.y <= delBtnY + btnSize);
                 RoundedRectRenderer::render(window, sf::Vector2f(delBtnX, delBtnY), sf::Vector2f(btnSize, btnSize), 6.f,
                                             hoverDel ? sf::Color(254, 226, 226) : sf::Color(254, 242, 242));
-                drawVectorTrash(window, delBtnX + 4.5f, delBtnY + 4.f, hoverDel ? sf::Color(220, 38, 38) : sf::Color(185, 28, 28));
+                sf::Sprite delSpr(Theme::getActionTrashTexture());
+                delSpr.setPosition(delBtnX, delBtnY);
+                window.draw(delSpr);
             }
         }
 
-        // Pagination Footer inside Table Card (footY = 892.f)
-        int shownCount = std::min(pageSize, std::max(0, totalItems - startIdx));
-        int dispTotal = totalItems;
-        sf::Text tFoot(toSfString("Hiển thị " + std::to_string(shownCount) + " trên " + std::to_string(dispTotal) + " ghế"), Theme::FontPrimary, 11);
-        tFoot.setFillColor(sf::Color(100, 116, 139));
-        tFoot.setPosition(leftColX + 24.f, 896.f);
-        window.draw(tFoot);
-
-        if (btnSeatListPrev) btnSeatListPrev->draw(window);
-
-        // 3 Page Number Buttons (1, 2, 3) between Prev and Next
+        // Pagination Footer inside Table Card (footY = 890.f) — softer colors, uniform spacing
         int startPage = std::max(0, std::min(seatListPage - 1, totalPages - 3));
-        for (int p = 0; p < 3 && (startPage + p) < totalPages; ++p) {
+        int visPages = std::min(3, totalPages);
+        float pBtnSz = 26.f;
+        float pGap = 6.f;
+        float totalPgW = static_cast<float>(visPages + 2) * pBtnSz + static_cast<float>(visPages + 1) * pGap;
+        float pgStartX = leftColX + leftColW - 20.f - totalPgW;
+
+        if (btnSeatListPrev) {
+            btnSeatListPrev->setPosition(sf::Vector2f(pgStartX, 890.f));
+            btnSeatListPrev->setSize(sf::Vector2f(pBtnSz, pBtnSz));
+            btnSeatListPrev->draw(window);
+        }
+
+        for (int p = 0; p < visPages && (startPage + p) < totalPages; ++p) {
             int pgIdx = startPage + p;
-            float px = leftColX + leftColW - 118.f + p * 23.f;
+            float px = pgStartX + static_cast<float>(p + 1) * (pBtnSz + pGap);
             bool isCurP = (pgIdx == seatListPage);
-            RoundedRectRenderer::render(window, sf::Vector2f(px, 892.f), sf::Vector2f(20.f, 24.f), 5.f,
-                                        isCurP ? sf::Color(3, 105, 161) : sf::Color::Transparent);
-            sf::Text pTxt(std::to_string(pgIdx + 1), Theme::FontPrimary, 11);
+            RoundedRectRenderer::render(window, sf::Vector2f(px, 890.f), sf::Vector2f(pBtnSz, pBtnSz), 6.f,
+                                        isCurP ? sf::Color(224, 242, 254) : sf::Color::White,
+                                        1.f, isCurP ? sf::Color(125, 211, 252) : sf::Color(226, 232, 240));
+            sf::Text pTxt(std::to_string(pgIdx + 1), Theme::FontPrimary, Theme::scaleFont(11));
             pTxt.setStyle(sf::Text::Bold);
-            pTxt.setFillColor(isCurP ? sf::Color::White : sf::Color(71, 85, 105));
+            pTxt.setFillColor(isCurP ? sf::Color(3, 105, 161) : sf::Color(100, 116, 139));
             sf::FloatRect pb = pTxt.getLocalBounds();
-            pTxt.setPosition(px + (20.f - pb.width) / 2.f - pb.left, 897.f);
+            pTxt.setPosition(std::round(px + (pBtnSz - pb.width) / 2.f - pb.left), std::round(890.f + (pBtnSz - pb.height) / 2.f - pb.top));
             window.draw(pTxt);
         }
 
-        if (btnSeatListNext) btnSeatListNext->draw(window);
+        if (btnSeatListNext) {
+            btnSeatListNext->setPosition(sf::Vector2f(pgStartX + static_cast<float>(visPages + 1) * (pBtnSz + pGap), 890.f));
+            btnSeatListNext->setSize(sf::Vector2f(pBtnSz, pBtnSz));
+            btnSeatListNext->draw(window);
+        }
 
         // ---------------------------------------------------------
         // RIGHT COLUMN CARD 1: TẠO GHẾ HÀNG LOẠT (rCard1Y = 182.f, rCard1H = 472.f)
@@ -2562,7 +2421,7 @@ void CinemaUIApp::renderSeatsView() {
 
         // Wand icon + Title "Tạo ghế hàng loạt"
         drawVectorPencil(window, rightColX + 24.f, rCard1Y + 18.f, sf::Color(2, 132, 199));
-        sf::Text tBatchHeader(toSfString("Tạo ghế hàng loạt"), Theme::FontPrimary, 16);
+        sf::Text tBatchHeader(toSfString("Tạo ghế hàng loạt"), Theme::FontPrimary, Theme::scaleFont(16));
         tBatchHeader.setStyle(sf::Text::Bold);
         tBatchHeader.setFillColor(sf::Color(15, 23, 42));
         tBatchHeader.setPosition(rightColX + 46.f, rCard1Y + 14.f);
@@ -2574,51 +2433,31 @@ void CinemaUIApp::renderSeatsView() {
         window.draw(formDot);
 
         // Field 1: Hàng (A-Z):
-        sf::Text lRows(toSfString("Hàng (A-Z):"), Theme::FontPrimary, 12);
+        sf::Text lRows(toSfString("Hàng (A-Z):"), Theme::FontPrimary, Theme::scaleFont(12));
         lRows.setStyle(sf::Text::Bold);
         lRows.setFillColor(sf::Color(30, 41, 59));
         lRows.setPosition(rightColX + 24.f, rCard1Y + 46.f);
         window.draw(lRows);
 
-        sf::Text lRowsRight(toSfString("Ký tự chữ cái"), Theme::FontPrimary, 11);
-        lRowsRight.setFillColor(sf::Color(148, 163, 184));
-        lRowsRight.setPosition(rightColX + rightColW - 24.f - lRowsRight.getLocalBounds().width, rCard1Y + 47.f);
-        window.draw(lRowsRight);
-
         if (inputSeatBatchRows) inputSeatBatchRows->draw(window);
 
-        sf::Text lRowsGuide(toSfString("Dùng dấu phẩy để thêm nhiều hàng cùng lúc"), Theme::FontPrimary, 10);
-        lRowsGuide.setFillColor(sf::Color(100, 116, 139));
-        lRowsGuide.setPosition(rightColX + 24.f, rCard1Y + 110.f);
-        window.draw(lRowsGuide);
-
         // Field 2: Số ghế:
-        sf::Text lCols(toSfString("Số ghế:"), Theme::FontPrimary, 12);
+        sf::Text lCols(toSfString("Số ghế:"), Theme::FontPrimary, Theme::scaleFont(12));
         lCols.setStyle(sf::Text::Bold);
         lCols.setFillColor(sf::Color(30, 41, 59));
         lCols.setPosition(rightColX + 24.f, rCard1Y + 124.f);
         window.draw(lCols);
 
-        sf::Text lColsRight(toSfString("Dải chỉ số"), Theme::FontPrimary, 11);
-        lColsRight.setFillColor(sf::Color(148, 163, 184));
-        lColsRight.setPosition(rightColX + rightColW - 24.f - lColsRight.getLocalBounds().width, rCard1Y + 125.f);
-        window.draw(lColsRight);
-
         if (inputSeatBatchCols) inputSeatBatchCols->draw(window);
 
-        sf::Text tHash(toSfString("#"), Theme::FontPrimary, 13);
+        sf::Text tHash(toSfString("#"), Theme::FontPrimary, Theme::scaleFont(13));
         tHash.setStyle(sf::Text::Bold);
         tHash.setFillColor(sf::Color(148, 163, 184));
         tHash.setPosition(rightColX + rightColW - 44.f, 336.f);
         window.draw(tHash);
 
-        sf::Text lColsGuide(toSfString("Hỗ trợ dải số (1-10) hoặc số lẻ phân cách bằng phẩy"), Theme::FontPrimary, 10);
-        lColsGuide.setFillColor(sf::Color(100, 116, 139));
-        lColsGuide.setPosition(rightColX + 24.f, rCard1Y + 188.f);
-        window.draw(lColsGuide);
-
         // Field 3: Loại ghế:
-        sf::Text lType(toSfString("Loại ghế:"), Theme::FontPrimary, 12);
+        sf::Text lType(toSfString("Loại ghế:"), Theme::FontPrimary, Theme::scaleFont(12));
         lType.setStyle(sf::Text::Bold);
         lType.setFillColor(sf::Color(30, 41, 59));
         lType.setPosition(rightColX + 24.f, rCard1Y + 202.f);
@@ -2628,16 +2467,11 @@ void CinemaUIApp::renderSeatsView() {
         float prBannerY = 454.f;
         RoundedRectRenderer::render(window, sf::Vector2f(rightColX + 24.f, prBannerY), sf::Vector2f(rightColW - 48.f, 54.f), 10.f, sf::Color(239, 246, 255), 1.f, sf::Color(219, 234, 254));
 
-        sf::Text lPrTitle(toSfString("ĐƠN GIÁ NIÊM YẾT"), Theme::FontPrimary, 10);
+        sf::Text lPrTitle(toSfString("ĐƠN GIÁ NIÊM YẾT"), Theme::FontPrimary, Theme::scaleFont(10));
         lPrTitle.setStyle(sf::Text::Bold);
         lPrTitle.setFillColor(sf::Color(3, 105, 161));
         lPrTitle.setPosition(rightColX + 38.f, prBannerY + 11.f);
         window.draw(lPrTitle);
-
-        sf::Text lPrSub(toSfString("Áp dụng cho cấu hình suất chiếu"), Theme::FontPrimary, 10);
-        lPrSub.setFillColor(sf::Color(100, 116, 139));
-        lPrSub.setPosition(rightColX + 38.f, prBannerY + 28.f);
-        window.draw(lPrSub);
 
         double curBatchPrice = 220000.0;
         int curBatchIdx = seatBatchTypeDropdown ? seatBatchTypeDropdown->getSelectedIndex() : 0;
@@ -2645,7 +2479,7 @@ void CinemaUIApp::renderSeatsView() {
             curBatchPrice = seatTypeList[curBatchIdx].donGia;
         }
 
-        sf::Text pVal(toSfString(formatSeatPriceVN(curBatchPrice) + " đ"), Theme::FontPrimary, 18);
+        sf::Text pVal(toSfString(formatSeatPriceVN(curBatchPrice) + " đ"), Theme::FontPrimary, Theme::scaleFont(18));
         pVal.setStyle(sf::Text::Bold);
         pVal.setFillColor(sf::Color(3, 105, 161));
         pVal.setPosition(rightColX + rightColW - 38.f - pVal.getLocalBounds().width, prBannerY + 14.f);
@@ -2664,7 +2498,7 @@ void CinemaUIApp::renderSeatsView() {
         float rCard2H = 260.f;
         RoundedRectRenderer::render(window, sf::Vector2f(rightColX, rCard2Y), sf::Vector2f(rightColW, rCard2H), 14.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
 
-        sf::Text tAllocHeader(toSfString("Phân bổ ghế " + curRoomName), Theme::FontPrimary, 15);
+        sf::Text tAllocHeader(toSfString("Phân bổ ghế " + curRoomName), Theme::FontPrimary, Theme::scaleFont(15));
         tAllocHeader.setStyle(sf::Text::Bold);
         tAllocHeader.setFillColor(sf::Color(15, 23, 42));
         tAllocHeader.setPosition(rightColX + 24.f, rCard2Y + 14.f);
@@ -2674,7 +2508,7 @@ void CinemaUIApp::renderSeatsView() {
         std::string allocBadgeStr = (expectedCap > 0)
             ? (std::to_string(roomCapSlotsUsed) + " / " + std::to_string(expectedCap) + " CHỖ")
             : (std::to_string(curSeatsCnt) + " GHẾ");
-        sf::Text tAllocBadge(toSfString(allocBadgeStr), Theme::FontPrimary, 11);
+        sf::Text tAllocBadge(toSfString(allocBadgeStr), Theme::FontPrimary, Theme::scaleFont(11));
         tAllocBadge.setStyle(sf::Text::Bold);
         tAllocBadge.setFillColor(sf::Color(3, 105, 161));
         float abW = tAllocBadge.getLocalBounds().width + 20.f;
@@ -2682,10 +2516,11 @@ void CinemaUIApp::renderSeatsView() {
         tAllocBadge.setPosition(rightColX + rightColW - 24.f - abW + (abW - tAllocBadge.getLocalBounds().width) / 2.f - tAllocBadge.getLocalBounds().left, rCard2Y + 17.f);
         window.draw(tAllocBadge);
 
-        // Compute dynamic counts & row ranges from SQLite roomSeats for ALL configured seat types
+        // Compute dynamic seat & capacity slot counts from SQLite roomSeats for ALL configured seat types
         struct TypeStat {
             std::string name;
             int count = 0;
+            int slots = 0;
             std::set<char> rows;
             sf::Color color = sf::Color(14, 165, 233);
         };
@@ -2703,11 +2538,13 @@ void CinemaUIApp::renderSeatsView() {
             char rc = 'A';
             int c1 = 1, c2 = 1;
             parseSeatCodeInfo(s.getMaGhe(), rc, c1, c2);
+            int sSlots = getSeatCapacitySlots(s);
             std::string lg = s.getLoaiGhe();
             bool found = false;
             for (auto& ts : distList) {
                 if (ts.name == lg) {
                     ts.count++;
+                    ts.slots += sSlots;
                     ts.rows.insert(rc);
                     found = true;
                     break;
@@ -2717,6 +2554,7 @@ void CinemaUIApp::renderSeatsView() {
                 TypeStat ts;
                 ts.name = lg;
                 ts.count = 1;
+                ts.slots = sSlots;
                 ts.rows.insert(rc);
                 ts.color = sf::Color(14, 165, 233);
                 distList.push_back(ts);
@@ -2733,7 +2571,7 @@ void CinemaUIApp::renderSeatsView() {
             }
         }
 
-        int safeTotal = std::max(1, curSeatsCnt);
+        int safeTotalSlots = std::max(1, roomCapSlotsUsed);
 
         auto formatRowRange = [](const std::set<char>& rset, const std::string& fallback) {
             if (rset.empty()) return fallback;
@@ -2741,15 +2579,15 @@ void CinemaUIApp::renderSeatsView() {
             return std::string("Hàng ") + *rset.begin() + " - " + *rset.rbegin();
         };
 
-        // Multi-segment Progress Bar
+        // Multi-segment Progress Bar (proportional to capacity slots so sum === roomCapSlotsUsed)
         float barY = rCard2Y + 44.f;
         float barW = rightColW - 48.f;
         RoundedRectRenderer::render(window, sf::Vector2f(rightColX + 24.f, barY), sf::Vector2f(barW, 8.f), 4.f, sf::Color(226, 232, 240));
 
         float curBarX = rightColX + 24.f;
         for (const auto& ts : activeDist) {
-            if (ts.count > 0) {
-                float segW = (ts.count / static_cast<float>(safeTotal)) * barW;
+            if (ts.slots > 0) {
+                float segW = (ts.slots / static_cast<float>(safeTotalSlots)) * barW;
                 if (segW > 0.f) {
                     RoundedRectRenderer::render(window, sf::Vector2f(curBarX, barY), sf::Vector2f(segW, 8.f), 4.f, ts.color);
                     curBarX += segW;
@@ -2757,20 +2595,20 @@ void CinemaUIApp::renderSeatsView() {
             }
         }
 
-        // Statistical Dot Rows (up to 4 rows)
-        auto drawDistRow = [&](int idx, sf::Color dotCol, const std::string& label, int count) {
+        // Statistical Dot Rows (up to 4 rows, clearly showing capacity slots & couple pairs)
+        auto drawDistRow = [&](int idx, sf::Color dotCol, const std::string& label, const std::string& countText) {
             float ry = rCard2Y + 64.f + idx * 27.f;
             sf::CircleShape d(4.5f);
             d.setFillColor(dotCol);
             d.setPosition(rightColX + 24.f, ry + 4.f);
             window.draw(d);
 
-            sf::Text lTxt(toSfString(label), Theme::FontPrimary, 12);
+            sf::Text lTxt(toSfString(label), Theme::FontPrimary, Theme::scaleFont(12));
             lTxt.setFillColor(sf::Color(51, 65, 85));
             lTxt.setPosition(rightColX + 40.f, ry);
             window.draw(lTxt);
 
-            sf::Text cTxt(toSfString(std::to_string(count) + " ghế"), Theme::FontPrimary, 12);
+            sf::Text cTxt(toSfString(countText), Theme::FontPrimary, Theme::scaleFont(12));
             cTxt.setStyle(sf::Text::Bold);
             cTxt.setFillColor(sf::Color(15, 23, 42));
             cTxt.setPosition(rightColX + rightColW - 24.f - cTxt.getLocalBounds().width, ry);
@@ -2781,29 +2619,11 @@ void CinemaUIApp::renderSeatsView() {
             const auto& ts = activeDist[di];
             std::string rInfo = formatRowRange(ts.rows, "Chưa xếp");
             std::string dispTitle = "Ghế " + ts.name + " (" + rInfo + ")";
-            drawDistRow(static_cast<int>(di), ts.color, dispTitle, ts.count);
+            std::string cntText = (ts.slots != ts.count)
+                ? (std::to_string(ts.slots) + " chỗ (" + std::to_string(ts.count) + " đôi)")
+                : (std::to_string(ts.slots) + " chỗ");
+            drawDistRow(static_cast<int>(di), ts.color, dispTitle, cntText);
         }
-
-        // Bottom PCCC Compliance Box
-        float tcvnY = rCard2Y + 178.f;
-        RoundedRectRenderer::render(window, sf::Vector2f(rightColX + 24.f, tcvnY), sf::Vector2f(barW, 66.f), 10.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
-
-        sf::CircleShape infoCirc(9.f);
-        infoCirc.setFillColor(sf::Color::Transparent);
-        infoCirc.setOutlineThickness(1.5f);
-        infoCirc.setOutlineColor(sf::Color(100, 116, 139));
-        infoCirc.setPosition(rightColX + 36.f, tcvnY + 16.f);
-        window.draw(infoCirc);
-        sf::Text iMark("i", Theme::FontPrimary, 11);
-        iMark.setStyle(sf::Text::Bold);
-        iMark.setFillColor(sf::Color(100, 116, 139));
-        iMark.setPosition(rightColX + 43.f, tcvnY + 18.f);
-        window.draw(iMark);
-
-        sf::Text tcvnDesc(toSfString("Bố cục phù hợp chuẩn kiểm định PCCC và khoảng lùi màn\nchiếu laser 8.5m. Khoảng cách hai hàng ghế đạt 1.05m TCVN."), Theme::FontPrimary, 11);
-        tcvnDesc.setFillColor(sf::Color(100, 116, 139));
-        tcvnDesc.setPosition(rightColX + 64.f, tcvnY + 14.f);
-        window.draw(tcvnDesc);
 
         // Draw dropdowns on top of cards
         if (seatBatchTypeDropdown) seatBatchTypeDropdown->draw(window);
@@ -2811,60 +2631,9 @@ void CinemaUIApp::renderSeatsView() {
 
     } else {
         // ---------------------------------------------------------
-        // SUB-TAB 1: DANH MỤC LOẠI GHẾ & ĐƠN GIÁ
+        // SUB-TAB 1: DANH MỤC LOẠI GHẾ & ĐƠN GIÁ (Content-hugging equal-height two-card layout)
         // ---------------------------------------------------------
-        if (seatTypeSearchInput) seatTypeSearchInput->draw(window);
-        if (seatTypeFilterDropdown) seatTypeFilterDropdown->draw(window);
-
-        // Left Card: Danh Mục Loại Ghế Toàn Hệ Thống
-        float tblCardY = 228.f;
-        float tblCardH = 480.f;
-        RoundedRectRenderer::render(window, sf::Vector2f(leftColX, tblCardY), sf::Vector2f(leftColW, tblCardH), 14.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-
-        sf::Text tTblHeader(toSfString("Danh Mục Loại Ghế Toàn Hệ Thống"), Theme::FontPrimary, 15);
-        tTblHeader.setStyle(sf::Text::Bold);
-        tTblHeader.setFillColor(sf::Color(15, 23, 42));
-        tTblHeader.setPosition(leftColX + 24.f, tblCardY + 16.f);
-        window.draw(tTblHeader);
-
-        float hCntX = leftColX + 24.f + tTblHeader.getLocalBounds().width + 14.f;
-        sf::Text tHCnt(toSfString(std::to_string(seatTypeList.size()) + " hạng ghế đã lưu"), Theme::FontPrimary, 11);
-        tHCnt.setStyle(sf::Text::Bold);
-        tHCnt.setFillColor(sf::Color(71, 85, 105));
-        float hCntW = tHCnt.getLocalBounds().width + 24.f;
-        RoundedRectRenderer::render(window, sf::Vector2f(hCntX, tblCardY + 15.f), sf::Vector2f(hCntW, 24.f), 12.f, sf::Color(241, 245, 249));
-        tHCnt.setPosition(hCntX + (hCntW - tHCnt.getLocalBounds().width) / 2.f - tHCnt.getLocalBounds().left, tblCardY + 19.f);
-        window.draw(tHCnt);
-
-        sf::CircleShape apDot(3.5f);
-        apDot.setFillColor(sf::Color(16, 185, 129));
-        apDot.setPosition(leftColX + leftColW - 120.f, tblCardY + 23.f);
-        window.draw(apDot);
-        sf::Text tAp(toSfString("Đang áp dụng"), Theme::FontPrimary, 11);
-        tAp.setFillColor(sf::Color(51, 65, 85));
-        tAp.setPosition(leftColX + leftColW - 110.f, tblCardY + 19.f);
-        window.draw(tAp);
-
-        // Table Header strip
-        float thY = tblCardY + 50.f;
-        RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 16.f, thY), sf::Vector2f(leftColW - 32.f, 32.f), 6.f, sf::Color(248, 250, 252));
-
-        sf::Text col1(toSfString("MÃ & NHẬN DIỆN"), Theme::FontPrimary, 10);
-        col1.setStyle(sf::Text::Bold); col1.setFillColor(sf::Color(71, 85, 105)); col1.setPosition(leftColX + 36.f, thY + 8.f); window.draw(col1);
-
-        sf::Text col2(toSfString("TÊN LOẠI GHẾ"), Theme::FontPrimary, 10);
-        col2.setStyle(sf::Text::Bold); col2.setFillColor(sf::Color(71, 85, 105)); col2.setPosition(leftColX + 180.f, thY + 8.f); window.draw(col2);
-
-        sf::Text col3(toSfString("TRẢI NGHIỆM / TIỆN ÍCH"), Theme::FontPrimary, 10);
-        col3.setStyle(sf::Text::Bold); col3.setFillColor(sf::Color(71, 85, 105)); col3.setPosition(leftColX + 350.f, thY + 8.f); window.draw(col3);
-
-        sf::Text col4(toSfString("GIÁ CƠ BẢN"), Theme::FontPrimary, 10);
-        col4.setStyle(sf::Text::Bold); col4.setFillColor(sf::Color(71, 85, 105)); col4.setPosition(leftColX + 660.f, thY + 8.f); window.draw(col4);
-
-        sf::Text col5(toSfString("ÁP DỤNG"), Theme::FontPrimary, 10);
-        col5.setStyle(sf::Text::Bold); col5.setFillColor(sf::Color(71, 85, 105)); col5.setPosition(leftColX + 790.f, thY + 8.f); window.draw(col5);
-
-        // Filter list (diacritic-insensitive)
+        // Filter list first so shared card height hugs actual content cleanly
         std::string q = seatTypeSearchInput ? normalizeSeatSearchVN(seatTypeSearchInput->getText()) : "";
         std::vector<int> visIndices;
         for (size_t i = 0; i < seatTypeList.size(); ++i) {
@@ -2873,48 +2642,108 @@ void CinemaUIApp::renderSeatsView() {
                 if (seatTypeList[i].tenLoai != seatTypeList[seatTypeFilterIdx - 1].tenLoai) continue;
             }
             if (!q.empty()) {
-                std::string descLow = normalizeSeatSearchVN(seatTypeList[i].moTa + " " + seatTypeList[i].maLoai);
-                if (tlLow.find(q) == std::string::npos && descLow.find(q) == std::string::npos) continue;
+                std::string codeLow = normalizeSeatSearchVN(seatTypeList[i].maLoai);
+                if (tlLow.find(q) == std::string::npos && codeLow.find(q) == std::string::npos) continue;
             }
             visIndices.push_back(static_cast<int>(i));
         }
 
-        float rowStartY = thY + 38.f;
-        float rowH = 66.f;
-        for (size_t vi = 0; vi < visIndices.size() && vi < 5; ++vi) {
+        float cardY = 186.f;
+        float rowStartY = 328.f;
+        float rowH = 64.f;
+        size_t maxVisRows = 7;
+        size_t shownRows = std::min(visIndices.size(), maxVisRows);
+
+        float leftContentBottom = (shownRows > 0)
+            ? (rowStartY + static_cast<float>(shownRows) * rowH - 4.f)
+            : (rowStartY + 72.f);
+        float rightContentBottom = 658.f; // Bottom of 2x2 action button cluster (622 + 36)
+        float cardBottomPad = 18.f;
+        float sharedCardH = std::max(leftContentBottom, rightContentBottom) + cardBottomPad - cardY;
+
+        RoundedRectRenderer::render(window, sf::Vector2f(leftColX, cardY), sf::Vector2f(leftColW, sharedCardH), 14.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
+
+        sf::Text tTblHeader(toSfString("Danh Mục Loại Ghế"), Theme::FontPrimary, Theme::scaleFont(15));
+        tTblHeader.setStyle(sf::Text::Bold);
+        tTblHeader.setFillColor(sf::Color(15, 23, 42));
+        tTblHeader.setPosition(leftColX + 20.f, cardY + 16.f);
+        window.draw(tTblHeader);
+
+        float hCntX = leftColX + 20.f + tTblHeader.getLocalBounds().width + 14.f;
+        sf::Text tHCnt(toSfString(std::to_string(seatTypeList.size()) + " hạng ghế"), Theme::FontPrimary, Theme::scaleFont(11));
+        tHCnt.setStyle(sf::Text::Bold);
+        tHCnt.setFillColor(sf::Color(71, 85, 105));
+        float hCntW = tHCnt.getLocalBounds().width + 24.f;
+        RoundedRectRenderer::render(window, sf::Vector2f(hCntX, cardY + 15.f), sf::Vector2f(hCntW, 24.f), 12.f, sf::Color(241, 245, 249));
+        tHCnt.setPosition(hCntX + (hCntW - tHCnt.getLocalBounds().width) / 2.f - tHCnt.getLocalBounds().left, cardY + 19.f);
+        window.draw(tHCnt);
+
+        // Search & Filter Toolbar inside Left Card (y = 240, h = 36)
+        if (seatTypeSearchInput) {
+            seatTypeSearchInput->draw(window);
+            sf::Vector2f sp = seatTypeSearchInput->getPosition();
+            sf::CircleShape sGlass(4.5f);
+            sGlass.setFillColor(sf::Color::Transparent);
+            sGlass.setOutlineThickness(1.5f);
+            sGlass.setOutlineColor(sf::Color(148, 163, 184));
+            sGlass.setPosition(sp.x + 11.f, sp.y + 12.f);
+            window.draw(sGlass);
+        }
+        if (seatTypeFilterDropdown) seatTypeFilterDropdown->draw(window);
+
+        // Table Header strip (y = 288, h = 34)
+        float thY = 288.f;
+        RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 20.f, thY), sf::Vector2f(leftColW - 40.f, 34.f), 6.f, sf::Color(248, 250, 252));
+
+        sf::Text col1(toSfString("MÃ & NHẬN DIỆN"), Theme::FontPrimary, Theme::scaleFont(10));
+        col1.setStyle(sf::Text::Bold); col1.setFillColor(sf::Color(71, 85, 105)); col1.setPosition(leftColX + 36.f, thY + 9.f); window.draw(col1);
+
+        sf::Text col2(toSfString("TÊN LOẠI GHẾ"), Theme::FontPrimary, Theme::scaleFont(10));
+        col2.setStyle(sf::Text::Bold); col2.setFillColor(sf::Color(71, 85, 105)); col2.setPosition(leftColX + 250.f, thY + 9.f); window.draw(col2);
+
+        sf::Text col4(toSfString("GIÁ CƠ BẢN"), Theme::FontPrimary, Theme::scaleFont(10));
+        col4.setStyle(sf::Text::Bold); col4.setFillColor(sf::Color(71, 85, 105)); col4.setPosition(leftColX + 540.f, thY + 9.f); window.draw(col4);
+
+        sf::Text col5(toSfString("ÁP DỤNG"), Theme::FontPrimary, Theme::scaleFont(10));
+        col5.setStyle(sf::Text::Bold); col5.setFillColor(sf::Color(71, 85, 105)); col5.setPosition(leftColX + 750.f, thY + 9.f); window.draw(col5);
+
+        if (shownRows == 0) {
+            sf::Text emptyTxt(toSfString("Không tìm thấy loại ghế phù hợp"), Theme::FontPrimary, Theme::scaleFont(13));
+            emptyTxt.setFillColor(sf::Color(100, 116, 139));
+            float ew = emptyTxt.getLocalBounds().width;
+            emptyTxt.setPosition(leftColX + (leftColW - ew) / 2.f, rowStartY + 24.f);
+            window.draw(emptyTxt);
+        }
+
+        for (size_t vi = 0; vi < shownRows; ++vi) {
             int i = visIndices[vi];
             float ry = rowStartY + vi * rowH;
             const auto& st = seatTypeList[i];
             bool isSelected = (selectedSeatTypeRowIdx == i);
-            bool isHovered = (mPos.x >= leftColX + 16.f && mPos.x <= leftColX + leftColW - 16.f && mPos.y >= ry && mPos.y <= ry + rowH);
+            bool isHovered = (mPos.x >= leftColX + 20.f && mPos.x <= leftColX + leftColW - 20.f && mPos.y >= ry && mPos.y <= ry + rowH - 4.f);
 
             sf::Color rowBg = isSelected ? sf::Color(240, 249, 255) : (isHovered ? sf::Color(248, 250, 252) : sf::Color::White);
             sf::Color rowBrd = isSelected ? sf::Color(186, 230, 253) : sf::Color(241, 245, 249);
-            RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 16.f, ry), sf::Vector2f(leftColW - 32.f, rowH - 4.f), 8.f, rowBg, 1.f, rowBrd);
+            RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 20.f, ry), sf::Vector2f(leftColW - 40.f, rowH - 4.f), 8.f, rowBg, 1.f, rowBrd);
 
             // Col 1: Mã & Nhận diện
-            RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 32.f, ry + 12.f), sf::Vector2f(34.f, 34.f), 8.f, st.mauSac);
+            RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 34.f, ry + 13.f), sf::Vector2f(34.f, 34.f), 8.f, st.mauSac);
             sf::RectangleShape rIc(sf::Vector2f(14.f, 10.f));
-            rIc.setPosition(leftColX + 42.f, ry + 24.f);
+            rIc.setPosition(leftColX + 44.f, ry + 25.f);
             rIc.setFillColor(sf::Color::White);
             window.draw(rIc);
 
-            sf::Text rCode(toSfString(st.maLoai), Theme::FontPrimary, 11);
+            sf::Text rCode(toSfString(st.maLoai), Theme::FontPrimary, Theme::scaleFont(12));
             rCode.setStyle(sf::Text::Bold);
             rCode.setFillColor(sf::Color(15, 23, 42));
-            rCode.setPosition(leftColX + 74.f, ry + 12.f);
+            rCode.setPosition(leftColX + 80.f, ry + 21.f);
             window.draw(rCode);
 
-            sf::Text rRole(toSfString(st.tenLoai + " Hall"), Theme::FontPrimary, 10);
-            rRole.setFillColor(sf::Color(100, 116, 139));
-            rRole.setPosition(leftColX + 74.f, ry + 29.f);
-            window.draw(rRole);
-
             // Col 2: Tên Loại Ghế + Sticker
-            sf::Text rName(toSfString(st.tenLoai), Theme::FontPrimary, 14);
+            sf::Text rName(toSfString(st.tenLoai), Theme::FontPrimary, Theme::scaleFont(14));
             rName.setStyle(sf::Text::Bold);
             rName.setFillColor(sf::Color(15, 23, 42));
-            rName.setPosition(leftColX + 180.f, ry + 18.f);
+            rName.setPosition(leftColX + 250.f, ry + 19.f);
             window.draw(rName);
 
             std::string stickerLabel = "Tiêu Chuẩn";
@@ -2925,149 +2754,93 @@ void CinemaUIApp::renderSeatsView() {
             else if (st.tenLoai == "4DX") { stickerLabel = "Motion"; sBg = sf::Color(255, 237, 213); sTxt = sf::Color(194, 65, 12); }
             else if (st.tenLoai == "IMAX") { stickerLabel = "Laser"; sBg = sf::Color(243, 232, 255); sTxt = sf::Color(126, 34, 206); }
 
-            sf::Text stTxt(toSfString(stickerLabel), Theme::FontPrimary, 10);
+            sf::Text stTxt(toSfString(stickerLabel), Theme::FontPrimary, Theme::scaleFont(10));
             stTxt.setStyle(sf::Text::Bold);
             stTxt.setFillColor(sTxt);
             float stW = stTxt.getLocalBounds().width + 20.f;
-            float stX = leftColX + 180.f + rName.getLocalBounds().width + 10.f;
-            RoundedRectRenderer::render(window, sf::Vector2f(stX, ry + 18.f), sf::Vector2f(stW, 20.f), 10.f, sBg);
-            stTxt.setPosition(stX + (stW - stTxt.getLocalBounds().width) / 2.f - stTxt.getLocalBounds().left, ry + 21.f);
+            float stX = leftColX + 250.f + rName.getLocalBounds().width + 12.f;
+            RoundedRectRenderer::render(window, sf::Vector2f(stX, ry + 19.f), sf::Vector2f(stW, 20.f), 10.f, sBg);
+            stTxt.setPosition(stX + (stW - stTxt.getLocalBounds().width) / 2.f - stTxt.getLocalBounds().left, ry + 22.f);
             window.draw(stTxt);
 
-            // Col 3: Trải nghiệm & số ghế
-            std::string shortDesc = st.moTa;
-            if (shortDesc.size() > 42) shortDesc = shortDesc.substr(0, 39) + "...";
-            sf::Text rDesc(toSfString(shortDesc), Theme::FontPrimary, 11);
-            rDesc.setFillColor(sf::Color(51, 65, 85));
-            rDesc.setPosition(leftColX + 350.f, ry + 12.f);
-            window.draw(rDesc);
-
-            int typeSeatCnt = 0;
-            for (const auto& s : allSeats) if (s.getLoaiGhe() == st.tenLoai) typeSeatCnt++;
-            sf::Text rCnt(toSfString(std::to_string(typeSeatCnt) + " ghế toàn cụm"), Theme::FontPrimary, 10);
-            rCnt.setFillColor(sf::Color(2, 132, 199));
-            rCnt.setPosition(leftColX + 350.f, ry + 30.f);
-            window.draw(rCnt);
-
-            // Col 4: Giá Cơ Bản
-            sf::Text rPrice(toSfString(formatSeatPriceVN(st.donGia) + " đ"), Theme::FontPrimary, 14);
+            // Col 3: Giá Cơ Bản (single canonical source)
+            sf::Text rPrice(toSfString(formatSeatPriceVN(st.donGia) + " đ"), Theme::FontPrimary, Theme::scaleFont(14));
             rPrice.setStyle(sf::Text::Bold);
             rPrice.setFillColor(sf::Color(15, 23, 42));
-            rPrice.setPosition(leftColX + 660.f, ry + 12.f);
+            rPrice.setPosition(leftColX + 540.f, ry + 19.f);
             window.draw(rPrice);
 
-            sf::Text rPriceSub(toSfString("Gốc niêm yết"), Theme::FontPrimary, 10);
-            rPriceSub.setFillColor(sf::Color(100, 116, 139));
-            rPriceSub.setPosition(leftColX + 660.f, ry + 30.f);
-            window.draw(rPriceSub);
-
-            // Col 5: Trạng thái Active
-            RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 782.f, ry + 18.f), sf::Vector2f(74.f, 22.f), 11.f,
+            // Col 4: Trạng thái Active
+            RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 746.f, ry + 18.f), sf::Vector2f(78.f, 24.f), 12.f,
                                         st.kichHoatBan ? sf::Color(240, 253, 244) : sf::Color(241, 245, 249));
             sf::CircleShape acDot(3.f);
             acDot.setFillColor(st.kichHoatBan ? sf::Color(16, 185, 129) : sf::Color(148, 163, 184));
-            acDot.setPosition(leftColX + 792.f, ry + 26.f);
+            acDot.setPosition(leftColX + 757.f, ry + 27.f);
             window.draw(acDot);
 
-            sf::Text acTxt(toSfString(st.kichHoatBan ? "Active" : "Tắt"), Theme::FontPrimary, 10);
+            sf::Text acTxt(toSfString(st.kichHoatBan ? "Active" : "Tắt"), Theme::FontPrimary, Theme::scaleFont(10));
             acTxt.setStyle(sf::Text::Bold);
             acTxt.setFillColor(st.kichHoatBan ? sf::Color(21, 128, 61) : sf::Color(100, 116, 139));
-            acTxt.setPosition(leftColX + 804.f, ry + 22.f);
+            acTxt.setPosition(leftColX + 770.f, ry + 23.f);
             window.draw(acTxt);
         }
 
-        // Bottom Strip: Tỷ Trọng Ghế & Cơ Cấu Doanh Thu
-        float propCardY = tblCardY + tblCardH + 14.f;
-        float propCardH = 66.f;
-        RoundedRectRenderer::render(window, sf::Vector2f(leftColX, propCardY), sf::Vector2f(leftColW, propCardH), 12.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
+        // Right Card (Tab 2): Form Thông tin loại ghế (strictly aligned top & bottom with Left Card)
+        RoundedRectRenderer::render(window, sf::Vector2f(rightColX, cardY), sf::Vector2f(rightColW, sharedCardH), 14.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
 
-        RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 16.f, propCardY + 15.f), sf::Vector2f(36.f, 36.f), 8.f, sf::Color(240, 249, 255));
-        sf::CircleShape pIc(10.f);
-        pIc.setPosition(leftColX + 24.f, propCardY + 23.f);
-        pIc.setFillColor(sf::Color(2, 132, 199));
-        window.draw(pIc);
-
-        sf::Text propTitle(toSfString("Tỷ Trọng Ghế & Cơ Cấu Doanh Thu Toàn Hệ Thống"), Theme::FontPrimary, 13);
-        propTitle.setStyle(sf::Text::Bold);
-        propTitle.setFillColor(sf::Color(15, 23, 42));
-        propTitle.setPosition(leftColX + 64.f, propCardY + 12.f);
-        window.draw(propTitle);
-
-        char propBuf[160];
-        snprintf(propBuf, sizeof(propBuf), "Tổng %d ghế đang vận hành tại %d phòng chiếu trong cơ sở dữ liệu SQLite.", totalSeatsAll, totalRoomsAll);
-        sf::Text propSub(toSfString(propBuf), Theme::FontPrimary, 11);
-        propSub.setFillColor(sf::Color(100, 116, 139));
-        propSub.setPosition(leftColX + 64.f, propCardY + 33.f);
-        window.draw(propSub);
-
-        float mBarX = leftColX + 580.f;
-        float mBarW = 270.f;
-        float mBarY = propCardY + 28.f;
-        RoundedRectRenderer::render(window, sf::Vector2f(mBarX, mBarY), sf::Vector2f(mBarW, 8.f), 4.f, sf::Color(226, 232, 240));
-        RoundedRectRenderer::render(window, sf::Vector2f(mBarX, mBarY), sf::Vector2f(80.f, 8.f), 4.f, sf::Color(14, 165, 233));
-        RoundedRectRenderer::render(window, sf::Vector2f(mBarX + 80.f, mBarY), sf::Vector2f(65.f, 8.f), 4.f, sf::Color(245, 158, 11));
-        RoundedRectRenderer::render(window, sf::Vector2f(mBarX + 145.f, mBarY), sf::Vector2f(50.f, 8.f), 4.f, sf::Color(168, 85, 247));
-        RoundedRectRenderer::render(window, sf::Vector2f(mBarX + 195.f, mBarY), sf::Vector2f(45.f, 8.f), 4.f, sf::Color(249, 115, 22));
-        RoundedRectRenderer::render(window, sf::Vector2f(mBarX + 240.f, mBarY), sf::Vector2f(30.f, 8.f), 4.f, sf::Color(236, 72, 153));
-
-        // Right Card (Tab 2): Form Thông tin loại ghế
-        float rCardY = 228.f;
-        float rCardH = 560.f;
-        RoundedRectRenderer::render(window, sf::Vector2f(rightColX, rCardY), sf::Vector2f(rightColW, rCardH), 14.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-
-        sf::Text tFormHeader(toSfString("Thông tin loại ghế"), Theme::FontPrimary, 16);
+        sf::Text tFormHeader(toSfString("Thông tin loại ghế"), Theme::FontPrimary, Theme::scaleFont(16));
         tFormHeader.setStyle(sf::Text::Bold);
         tFormHeader.setFillColor(sf::Color(15, 23, 42));
-        tFormHeader.setPosition(rightColX + 24.f, rCardY + 16.f);
+        tFormHeader.setPosition(rightColX + 24.f, cardY + 16.f);
         window.draw(tFormHeader);
 
         std::string curCode = seatFormTypeCode.empty() ? "SEAT-STD-05" : seatFormTypeCode;
-        sf::Text tCurCode(toSfString(curCode), Theme::FontPrimary, 11);
+        sf::Text tCurCode(toSfString(curCode), Theme::FontPrimary, Theme::scaleFont(11));
         tCurCode.setStyle(sf::Text::Bold);
         tCurCode.setFillColor(sf::Color::White);
         float cBadgeW = tCurCode.getLocalBounds().width + 24.f;
-        RoundedRectRenderer::render(window, sf::Vector2f(rightColX + rightColW - 24.f - cBadgeW, rCardY + 16.f), sf::Vector2f(cBadgeW, 24.f), 6.f, sf::Color(3, 105, 161));
-        tCurCode.setPosition(rightColX + rightColW - 24.f - cBadgeW + (cBadgeW - tCurCode.getLocalBounds().width) / 2.f - tCurCode.getLocalBounds().left, rCardY + 20.f);
+        RoundedRectRenderer::render(window, sf::Vector2f(rightColX + rightColW - 24.f - cBadgeW, cardY + 16.f), sf::Vector2f(cBadgeW, 24.f), 6.f, sf::Color(3, 105, 161));
+        tCurCode.setPosition(rightColX + rightColW - 24.f - cBadgeW + (cBadgeW - tCurCode.getLocalBounds().width) / 2.f - tCurCode.getLocalBounds().left, cardY + 20.f);
         window.draw(tCurCode);
 
-        sf::Text lName(toSfString("TÊN LOẠI: *"), Theme::FontPrimary, 11);
+        sf::Text lName(toSfString("TÊN LOẠI: *"), Theme::FontPrimary, Theme::scaleFont(11));
         lName.setStyle(sf::Text::Bold); lName.setFillColor(sf::Color(51, 65, 85));
-        lName.setPosition(rightColX + 24.f, rCardY + 44.f);
+        lName.setPosition(rightColX + 24.f, 240.f);
         window.draw(lName);
 
         if (inputSeatTypeName) inputSeatTypeName->draw(window);
 
-        sf::Text lCode(toSfString("MÃ PHÂN HẠNG (CODE):"), Theme::FontPrimary, 11);
+        sf::Text lCode(toSfString("MÃ PHÂN HẠNG (CODE):"), Theme::FontPrimary, Theme::scaleFont(11));
         lCode.setStyle(sf::Text::Bold); lCode.setFillColor(sf::Color(51, 65, 85));
-        lCode.setPosition(rightColX + 24.f, rCardY + 112.f);
+        lCode.setPosition(rightColX + 24.f, 306.f);
         window.draw(lCode);
 
-        float codeBoxY = rCardY + 130.f;
-        RoundedRectRenderer::render(window, sf::Vector2f(rightColX + 24.f, codeBoxY), sf::Vector2f(rightColW - 48.f, 36.f), 8.f, sf::Color(241, 245, 249), 1.f, sf::Color(226, 232, 240));
-        sf::Text cVal(toSfString(curCode), Theme::FontPrimary, 13);
+        float codeBoxY = 324.f;
+        RoundedRectRenderer::render(window, sf::Vector2f(rightColX + 24.f, codeBoxY), sf::Vector2f(rightColW - 48.f, 34.f), 8.f, sf::Color(241, 245, 249), 1.f, sf::Color(226, 232, 240));
+        sf::Text cVal(toSfString(curCode), Theme::FontPrimary, Theme::scaleFont(13));
         cVal.setFillColor(sf::Color(71, 85, 105));
-        cVal.setPosition(rightColX + 38.f, codeBoxY + 9.f);
+        cVal.setPosition(rightColX + 38.f, codeBoxY + 8.f);
         window.draw(cVal);
 
-        sf::Text lPrice(toSfString("GIÁ CƠ BẢN NIÊM YẾT: *"), Theme::FontPrimary, 11);
+        sf::Text lPrice(toSfString("GIÁ CƠ BẢN NIÊM YẾT: *"), Theme::FontPrimary, Theme::scaleFont(11));
         lPrice.setStyle(sf::Text::Bold); lPrice.setFillColor(sf::Color(51, 65, 85));
-        lPrice.setPosition(rightColX + 24.f, rCardY + 170.f);
+        lPrice.setPosition(rightColX + 24.f, 370.f);
         window.draw(lPrice);
 
         if (inputSeatTypePrice) inputSeatTypePrice->draw(window);
         if (btnSeatPriceMinus) btnSeatPriceMinus->draw(window);
         if (btnSeatPricePlus) btnSeatPricePlus->draw(window);
 
-        float prBoxRight = rightColX + 24.f + (rightColW - 48.f - 82.f);
-        sf::Text dTxt(toSfString("đ"), Theme::FontPrimary, 13);
+        float prBoxRight = rightColX + 24.f + (rightColW - 48.f - 84.f);
+        sf::Text dTxt(toSfString("đ"), Theme::FontPrimary, Theme::scaleFont(13));
         dTxt.setStyle(sf::Text::Bold);
         dTxt.setFillColor(sf::Color(71, 85, 105));
-        dTxt.setPosition(prBoxRight - 22.f, 424.f);
+        dTxt.setPosition(prBoxRight - 20.f, 396.f);
         window.draw(dTxt);
 
-        sf::Text lColor(toSfString("MÀU HIỂN THỊ TRÊN LAYOUT SƠ ĐỒ GHẾ:"), Theme::FontPrimary, 11);
+        sf::Text lColor(toSfString("MÀU HIỂN THỊ TRÊN SƠ ĐỒ GHẾ:"), Theme::FontPrimary, Theme::scaleFont(11));
         lColor.setStyle(sf::Text::Bold); lColor.setFillColor(sf::Color(51, 65, 85));
-        lColor.setPosition(rightColX + 24.f, rCardY + 236.f);
+        lColor.setPosition(rightColX + 24.f, 438.f);
         window.draw(lColor);
 
         std::vector<sf::Color> swatches = {
@@ -3077,36 +2850,30 @@ void CinemaUIApp::renderSeatsView() {
             sf::Color(168, 85, 247),
             sf::Color(249, 115, 22)
         };
-        float swY = 486.f;
+        float swY = 458.f;
         for (int s = 0; s < 5; ++s) {
             float sx = rightColX + 28.f + s * 64.f;
-            sf::CircleShape circ(16.f);
+            sf::CircleShape circ(15.f);
             circ.setFillColor(swatches[s]);
             circ.setPosition(sx, swY);
             window.draw(circ);
 
             if (seatTypeColorIdx == s) {
-                drawVectorCheck(window, sx + 10.f, swY + 11.f, sf::Color::White, 1.0f);
+                drawVectorCheck(window, sx + 9.f, swY + 10.f, sf::Color::White, 1.0f);
             }
         }
 
-        sf::Text lDesc(toSfString("MÔ TẢ TRẢI NGHIỆM & TIỆN ÍCH:"), Theme::FontPrimary, 11);
-        lDesc.setStyle(sf::Text::Bold); lDesc.setFillColor(sf::Color(51, 65, 85));
-        lDesc.setPosition(rightColX + 24.f, rCardY + 310.f);
-        window.draw(lDesc);
-
-        if (inputSeatTypeDesc) inputSeatTypeDesc->draw(window);
-
-        float swBoxY = 626.f;
+        // Clear vertical gap between color swatches (458..488) and surcharge toggle (506..552)
+        float swBoxY = 506.f;
         RoundedRectRenderer::render(window, sf::Vector2f(rightColX + 24.f, swBoxY), sf::Vector2f(rightColW - 48.f, 46.f), 8.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
 
-        sf::Text swTitle(toSfString("Phụ thu Suất Chiếu Lễ / Cuối Tuần"), Theme::FontPrimary, 11);
+        sf::Text swTitle(toSfString("Phụ thu Suất Chiếu Lễ / Cuối Tuần"), Theme::FontPrimary, Theme::scaleFont(11));
         swTitle.setStyle(sf::Text::Bold);
         swTitle.setFillColor(sf::Color(15, 23, 42));
         swTitle.setPosition(rightColX + 36.f, swBoxY + 6.f);
         window.draw(swTitle);
 
-        sf::Text swSub(toSfString("+15.000 VNĐ vào thứ 6, 7, CN  •  Kích hoạt bán vé"), Theme::FontPrimary, 10);
+        sf::Text swSub(toSfString("+15.000 VNĐ cuối tuần  •  Kích hoạt bán vé"), Theme::FontPrimary, Theme::scaleFont(10));
         swSub.setFillColor(sf::Color(100, 116, 139));
         swSub.setPosition(rightColX + 36.f, swBoxY + 24.f);
         window.draw(swSub);
@@ -3120,66 +2887,16 @@ void CinemaUIApp::renderSeatsView() {
         swThumb.setPosition(seatTypeSaleActive ? (swPillX + 25.f) : (swPillX + 3.f), swPillY + 3.f);
         window.draw(swThumb);
 
+        sf::RectangleShape actDiv(sf::Vector2f(rightColW - 48.f, 1.f));
+        actDiv.setPosition(rightColX + 24.f, 566.f);
+        actDiv.setFillColor(sf::Color(241, 245, 249));
+        window.draw(actDiv);
+
         if (btnSeatTypeAdd) btnSeatTypeAdd->draw(window);
         if (btnSeatTypeUpdate) btnSeatTypeUpdate->draw(window);
         if (btnSeatTypeDelete) btnSeatTypeDelete->draw(window);
         if (btnSeatTypeReset) btnSeatTypeReset->draw(window);
-
-        // Statistical KPI Row for Tab 2 (y = 804.f)
-        float kpiY = 804.f;
-        float kpiH = 68.f;
-        float kpiCardW = (fullW - 36.f) / 4.f;
-
-        double sumP = 0.0;
-        for (const auto& s : allSeats) sumP += s.getDonGiaGhe();
-        double avgP = allSeats.empty() ? 170000.0 : (sumP / allSeats.size());
-
-        auto drawKpiCard = [&](float kx, sf::Color icBg, sf::Color icCol, const std::string& val, const std::string& lbl) {
-            RoundedRectRenderer::render(window, sf::Vector2f(kx, kpiY), sf::Vector2f(kpiCardW, kpiH), 12.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-            RoundedRectRenderer::render(window, sf::Vector2f(kx + 14.f, kpiY + 16.f), sf::Vector2f(36.f, 36.f), 8.f, icBg);
-            sf::CircleShape ic(8.f);
-            ic.setPosition(kx + 24.f, kpiY + 26.f);
-            ic.setFillColor(icCol);
-            window.draw(ic);
-
-            sf::Text vTxt(toSfString(val), Theme::FontPrimary, 14);
-            vTxt.setStyle(sf::Text::Bold);
-            vTxt.setFillColor(sf::Color(15, 23, 42));
-            vTxt.setPosition(kx + 60.f, kpiY + 14.f);
-            window.draw(vTxt);
-
-            sf::Text lTxt(toSfString(lbl), Theme::FontPrimary, 11);
-            lTxt.setFillColor(sf::Color(100, 116, 139));
-            lTxt.setPosition(kx + 60.f, kpiY + 35.f);
-            window.draw(lTxt);
-        };
-
-        drawKpiCard(leftColX, sf::Color(240, 249, 255), sf::Color(2, 132, 199),
-                    std::to_string(seatTypeList.size()) + " Phân Khúc", "Phủ toàn bộ " + std::to_string(totalRoomsAll) + " phòng chiếu");
-        drawKpiCard(leftColX + kpiCardW + 12.f, sf::Color(240, 249, 255), sf::Color(2, 132, 199),
-                    formatSeatPriceVN(avgP) + " VNĐ", "Đơn giá vé bình quân (ARPU)");
-        drawKpiCard(leftColX + (kpiCardW + 12.f) * 2.f, sf::Color(240, 253, 244), sf::Color(16, 185, 129),
-                    "100% Đồng Bộ", "POS Quầy, Web & Cinestar App");
-        drawKpiCard(leftColX + (kpiCardW + 12.f) * 3.f, sf::Color(254, 243, 199), sf::Color(245, 158, 11),
-                    "Cập Nhật Realtime", "Đồng bộ bởi Admin Quốc Thái");
     }
-
-    // =========================================================
-    // 5. BOTTOM FOOTER BAR (y = 940.f)
-    // =========================================================
-    float footBarY = 938.f;
-    sf::Text footCpr(toSfString("© 2025 Cinestar CineOS. Bản quyền thuộc Cinestar Cinema Complex."), Theme::FontPrimary, 11);
-    footCpr.setFillColor(sf::Color(100, 116, 139));
-    footCpr.setPosition(leftColX, footBarY);
-    window.draw(footCpr);
-
-    char syncBuf[160];
-    snprintf(syncBuf, sizeof(syncBuf), "Đồng bộ thực: %d phòng chiếu (%d ghế)   •   Hotline kỹ thuật: 1900 1234", totalRoomsAll, totalSeatsAll);
-    sf::Text footRight(toSfString(syncBuf), Theme::FontPrimary, 11);
-    footRight.setStyle(sf::Text::Bold);
-    footRight.setFillColor(sf::Color(3, 105, 161));
-    footRight.setPosition(rightColX + rightColW - footRight.getLocalBounds().width, footBarY);
-    window.draw(footRight);
 }
 
 } // namespace UI

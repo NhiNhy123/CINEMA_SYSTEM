@@ -57,7 +57,7 @@ public:
 
     void applyButtonTheme(ButtonStyle confirmStyle) {
         currentConfirmStyle = confirmStyle;
-        btnCancel.setFontSize(14);
+        btnCancel.setFontSize(Theme::scaleFont(14));
         btnCancel.setCustomColors(
             sf::Color(241, 245, 249),
             sf::Color(226, 232, 240),
@@ -67,7 +67,7 @@ public:
         btnCancel.setOutline(1.f, sf::Color(203, 213, 225));
         btnCancel.setTextColor(sf::Color(51, 65, 85));
 
-        btnConfirm.setFontSize(14);
+        btnConfirm.setFontSize(Theme::scaleFont(14));
         if (confirmStyle == ButtonStyle::Danger) {
             btnConfirm.setCustomColors(
                 sf::Color(220, 38, 38),
@@ -100,19 +100,27 @@ public:
         float btnGap = 16.f;
         float btnY = std::round(cardPos.y + cardSize.y - 62.f);
 
+        auto measureBtnW = [&](const std::string& lbl) -> float {
+            sf::Text t(toSfString(lbl), Theme::FontPrimary, Theme::scaleFont(14));
+            t.setStyle(sf::Text::Bold);
+            float need = t.getLocalBounds().width + 38.f;
+            return std::min(230.f, std::max(btnW, std::round(need)));
+        };
+
         if (btnCancel.getText().empty() || btnCancel.getText() == "") {
-            // Only 1 Button (e.g. "Đóng") - Center horizontally!
-            float startX = std::round(cardPos.x + (cardSize.x - btnW) / 2.0f);
+            float cW = measureBtnW(btnConfirm.getText());
+            float startX = std::round(cardPos.x + (cardSize.x - cW) / 2.0f);
             btnConfirm.setPosition(sf::Vector2f(startX, btnY));
-            btnConfirm.setSize(sf::Vector2f(btnW, 42.f));
+            btnConfirm.setSize(sf::Vector2f(cW, 42.f));
         } else {
-            // 2 Buttons (Confirm and Cancel)
-            float totalBtnW = btnW * 2.f + btnGap;
+            float cancelW = measureBtnW(btnCancel.getText());
+            float confirmW = measureBtnW(btnConfirm.getText());
+            float totalBtnW = cancelW + confirmW + btnGap;
             float startX = std::round(cardPos.x + (cardSize.x - totalBtnW) / 2.0f);
             btnCancel.setPosition(sf::Vector2f(startX, btnY));
-            btnCancel.setSize(sf::Vector2f(btnW, 42.f));
-            btnConfirm.setPosition(sf::Vector2f(startX + btnW + btnGap, btnY));
-            btnConfirm.setSize(sf::Vector2f(btnW, 42.f));
+            btnCancel.setSize(sf::Vector2f(cancelW, 42.f));
+            btnConfirm.setPosition(sf::Vector2f(startX + cancelW + btnGap, btnY));
+            btnConfirm.setSize(sf::Vector2f(confirmW, 42.f));
         }
     }
 
@@ -214,7 +222,7 @@ public:
         // Centered Title
         sf::Text titleText;
         titleText.setFont(Theme::FontPrimary);
-        titleText.setCharacterSize(22);
+        titleText.setCharacterSize(Theme::scaleFont(22));
         titleText.setStyle(sf::Text::Bold);
         titleText.setFillColor(sf::Color(15, 23, 42));
         titleText.setString(toSfString(title));
@@ -237,7 +245,7 @@ public:
         for (std::size_t idx = 0; idx < msgLines.size(); ++idx) {
             sf::Text msgText;
             msgText.setFont(Theme::FontPrimary);
-            msgText.setCharacterSize(15);
+            msgText.setCharacterSize(Theme::scaleFont(15));
             msgText.setFillColor(sf::Color(71, 85, 105));
             msgText.setString(msgLines[idx]);
             sf::FloatRect mb = msgText.getLocalBounds();

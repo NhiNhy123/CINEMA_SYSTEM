@@ -115,7 +115,7 @@ void CinemaUIApp::setupConcessionsView() {
         sf::Vector2f(rightColX - 165.f, 26.f),
         sf::Vector2f(310.f, 42.f),
         "Tìm tên hoặc mã món...",
-        14
+        Theme::scaleFont(14)
     ));
     fnbSearchInput->setTextInset(38.f);
     fnbSearchInput->setColors(sf::Color::White, sf::Color(226, 232, 240), sf::Color(2, 132, 199), sf::Color(15, 23, 42), sf::Color(148, 163, 184));
@@ -128,7 +128,7 @@ void CinemaUIApp::setupConcessionsView() {
         ButtonStyle::Ghost,
         10.f
     ));
-    btnFnbExport->setFontSize(14);
+    btnFnbExport->setFontSize(Theme::scaleFont(14));
     btnFnbExport->setCustomColors(sf::Color::White, sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(241, 245, 249));
     btnFnbExport->setOutline(1.f, sf::Color(226, 232, 240));
     btnFnbExport->setTextColor(sf::Color(30, 41, 59));
@@ -152,7 +152,7 @@ void CinemaUIApp::setupConcessionsView() {
         ButtonStyle::Primary,
         10.f
     ));
-    btnFnbQuickAdd->setFontSize(14);
+    btnFnbQuickAdd->setFontSize(Theme::scaleFont(14));
     btnFnbQuickAdd->setCustomColors(sf::Color(3, 105, 161), sf::Color(2, 132, 199), sf::Color(7, 89, 133), sf::Color(203, 213, 225));
     btnFnbQuickAdd->setOnClick([this]() {
         if (btnFnbClear) btnFnbClear->triggerClick();
@@ -162,7 +162,7 @@ void CinemaUIApp::setupConcessionsView() {
         sf::Vector2f(gInputX, 318.f),
         sf::Vector2f(205.f, 42.f),
         "Nhập mã SP (VD: RB01)...",
-        15
+        Theme::scaleFont(15)
     ));
     inputFnbId->setColors(sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(2, 132, 199), sf::Color(15, 23, 42), sf::Color(148, 163, 184));
     inputFnbId->setCornerRadius(10.f);
@@ -171,7 +171,7 @@ void CinemaUIApp::setupConcessionsView() {
         sf::Vector2f(gInputX, 402.f),
         sf::Vector2f(gInputW, 42.f),
         "Nhập tên món hoặc combo...",
-        15
+        Theme::scaleFont(15)
     ));
     inputFnbName->setColors(sf::Color(248, 250, 252), sf::Color(203, 213, 225), sf::Color(2, 132, 199), sf::Color(15, 23, 42), sf::Color(148, 163, 184));
     inputFnbName->setCornerRadius(10.f);
@@ -180,7 +180,7 @@ void CinemaUIApp::setupConcessionsView() {
         sf::Vector2f(gInputX, 656.f),
         sf::Vector2f(210.f, 42.f),
         "Nhập giá bán...",
-        16
+        Theme::scaleFont(16)
     ));
     inputFnbPrice->setRightInset(50.f);
     inputFnbPrice->setColors(sf::Color(240, 249, 255), sf::Color(186, 230, 253), sf::Color(2, 132, 199), sf::Color(3, 105, 161), sf::Color(148, 163, 184));
@@ -190,7 +190,7 @@ void CinemaUIApp::setupConcessionsView() {
         sf::Vector2f(gInputX, 740.f),
         sf::Vector2f(gInputW, 40.f),
         "Ghi chú phục vụ quầy...",
-        13
+        Theme::SizeBody
     ));
     inputFnbNote->setColors(sf::Color(248, 250, 252), sf::Color(226, 232, 240), sf::Color(2, 132, 199), sf::Color(51, 65, 85), sf::Color(148, 163, 184));
     inputFnbNote->setCornerRadius(8.f);
@@ -200,7 +200,7 @@ void CinemaUIApp::setupConcessionsView() {
         sf::Vector2f(gInputX + 114.f, 212.f),
         sf::Vector2f(gInputW - 114.f, 38.f),
         "VD: RB01.jpg, bapphomai.jpg...",
-        13
+        Theme::SizeBody
     ));
     inputFnbImage->setTextInset(34.f);
     inputFnbImage->setColors(sf::Color(248, 250, 252), sf::Color(203, 213, 225), sf::Color(2, 132, 199), sf::Color(30, 41, 59), sf::Color(148, 163, 184));
@@ -249,7 +249,7 @@ void CinemaUIApp::setupConcessionsView() {
         ButtonStyle::Primary,
         8.f
     ));
-    btnFnbUpdate->setFontSize(14);
+    btnFnbUpdate->setFontSize(Theme::scaleFont(14));
     btnFnbUpdate->setCustomColors(sf::Color(3, 105, 161), sf::Color(2, 132, 199), sf::Color(7, 89, 133), sf::Color(203, 213, 225));
     btnFnbUpdate->setOnClick([this, saveFnbImagePathToDb]() {
         if (selectedFnbRowIdx < 0 || selectedFnbRowIdx >= static_cast<int>(fnbList.size())) {
@@ -316,7 +316,7 @@ void CinemaUIApp::setupConcessionsView() {
         ButtonStyle::Success,
         8.f
     ));
-    btnFnbCreate->setFontSize(14);
+    btnFnbCreate->setFontSize(Theme::scaleFont(14));
     btnFnbCreate->setCustomColors(sf::Color(5, 150, 105), sf::Color(4, 120, 87), sf::Color(6, 95, 70), sf::Color(203, 213, 225));
     btnFnbCreate->setOnClick([this, saveFnbImagePathToDb]() {
         if (selectedFnbRowIdx >= 0) {
@@ -384,7 +384,7 @@ void CinemaUIApp::setupConcessionsView() {
         ButtonStyle::Danger,
         8.f
     ));
-    btnFnbDelete->setFontSize(13);
+    btnFnbDelete->setFontSize(Theme::scaleFont(14));
     btnFnbDelete->setCustomColors(sf::Color(220, 38, 38), sf::Color(185, 28, 28), sf::Color(153, 27, 27), sf::Color(203, 213, 225));
     btnFnbDelete->setOnClick([this]() {
         if (selectedFnbRowIdx >= 0 && selectedFnbRowIdx < static_cast<int>(fnbList.size())) {
@@ -433,7 +433,7 @@ void CinemaUIApp::setupConcessionsView() {
         ButtonStyle::Ghost,
         8.f
     ));
-    btnFnbClear->setFontSize(13);
+    btnFnbClear->setFontSize(Theme::scaleFont(14));
     btnFnbClear->setCustomColors(sf::Color::White, sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(241, 245, 249));
     btnFnbClear->setOutline(1.f, sf::Color(226, 232, 240));
     btnFnbClear->setTextColor(sf::Color(51, 65, 85));
@@ -465,7 +465,7 @@ void CinemaUIApp::setupConcessionsView() {
         retailOpts,
         0
     ));
-    comboItem1Dropdown->setFontSize(11);
+    comboItem1Dropdown->setFontSize(Theme::scaleFont(13));
     comboItem1Dropdown->setLightStyle(true);
     comboItem1Dropdown->setMaxVisibleItems(5);
     comboItem1Dropdown->setOnSelect([this](int idx, const std::string& val) {
@@ -479,7 +479,7 @@ void CinemaUIApp::setupConcessionsView() {
         retailOpts,
         retailOpts.size() > 1 ? 1 : 0
     ));
-    comboItem2Dropdown->setFontSize(11);
+    comboItem2Dropdown->setFontSize(Theme::scaleFont(13));
     comboItem2Dropdown->setLightStyle(true);
     comboItem2Dropdown->setMaxVisibleItems(5);
     comboItem2Dropdown->setOnSelect([this](int idx, const std::string& val) {
@@ -538,7 +538,7 @@ void CinemaUIApp::renderConcessionsView() {
     // Tab 1 Content: "Quản lý F&B [08]"
     sf::Text t1Txt;
     t1Txt.setFont(Theme::FontPrimary);
-    t1Txt.setCharacterSize(15);
+    t1Txt.setCharacterSize(Theme::scaleFont(15));
     t1Txt.setStyle(sf::Text::Bold);
     t1Txt.setFillColor((fnbSubTab == 0) ? sf::Color(3, 105, 161) : sf::Color(100, 116, 139));
     t1Txt.setString(toSfString("Quản lý F&B"));
@@ -560,7 +560,7 @@ void CinemaUIApp::renderConcessionsView() {
     );
     sf::Text b1Txt;
     b1Txt.setFont(Theme::FontPrimary);
-    b1Txt.setCharacterSize(12);
+    b1Txt.setCharacterSize(Theme::scaleFont(12));
     b1Txt.setStyle(sf::Text::Bold);
     b1Txt.setFillColor((fnbSubTab == 0) ? sf::Color::White : sf::Color(71, 85, 105));
     std::ostringstream b1Oss;
@@ -577,7 +577,7 @@ void CinemaUIApp::renderConcessionsView() {
     }
     sf::Text t2Txt;
     t2Txt.setFont(Theme::FontPrimary);
-    t2Txt.setCharacterSize(15);
+    t2Txt.setCharacterSize(Theme::scaleFont(15));
     t2Txt.setStyle(sf::Text::Bold);
     t2Txt.setFillColor((fnbSubTab == 1) ? sf::Color(3, 105, 161) : sf::Color(100, 116, 139));
     t2Txt.setString(toSfString("Combo Khuyến Mãi"));
@@ -598,7 +598,7 @@ void CinemaUIApp::renderConcessionsView() {
     );
     sf::Text b2Txt;
     b2Txt.setFont(Theme::FontPrimary);
-    b2Txt.setCharacterSize(12);
+    b2Txt.setCharacterSize(Theme::scaleFont(12));
     b2Txt.setStyle(sf::Text::Bold);
     b2Txt.setFillColor((fnbSubTab == 1) ? sf::Color::White : sf::Color(71, 85, 105));
     std::ostringstream b2Oss;
@@ -657,25 +657,16 @@ void CinemaUIApp::renderConcessionsView() {
 
     sf::Text cTitle;
     cTitle.setFont(Theme::FontPrimary);
-    cTitle.setCharacterSize(18);
+    cTitle.setCharacterSize(Theme::scaleFont(18));
     cTitle.setStyle(sf::Text::Bold);
     cTitle.setFillColor(sf::Color(15, 23, 42));
     cTitle.setString(toSfString("Danh Mục Concession Rạp"));
     cTitle.setPosition(leftColX + 46.f, cardY + 15.f);
     window.draw(cTitle);
 
-    sf::FloatRect ctB = cTitle.getLocalBounds();
-    sf::Text cSub;
-    cSub.setFont(Theme::FontPrimary);
-    cSub.setCharacterSize(13);
-    cSub.setFillColor(sf::Color(100, 116, 139));
-    cSub.setString(toSfString("(Khu vực Hồ Chí Minh)"));
-    cSub.setPosition(leftColX + 56.f + ctB.width, cardY + 19.f);
-    window.draw(cSub);
-
     sf::Text sLbl;
     sLbl.setFont(Theme::FontPrimary);
-    sLbl.setCharacterSize(13);
+    sLbl.setCharacterSize(Theme::scaleFont(13));
     sLbl.setFillColor(sf::Color(100, 116, 139));
     sLbl.setString(toSfString("Sắp xếp theo:"));
     sLbl.setPosition(leftColX + leftColW - 232.f, cardY + 19.f);
@@ -692,7 +683,7 @@ void CinemaUIApp::renderConcessionsView() {
     );
     sf::Text sBtnTxt;
     sBtnTxt.setFont(Theme::FontPrimary);
-    sBtnTxt.setCharacterSize(12);
+    sBtnTxt.setCharacterSize(Theme::scaleFont(12));
     sBtnTxt.setStyle(sf::Text::Bold);
     sBtnTxt.setFillColor(sf::Color(30, 41, 59));
     sBtnTxt.setString(toSfString(fnbSortAsc ? "Mã sản phẩm ↓" : "Mã sản phẩm ↑"));
@@ -723,7 +714,7 @@ void CinemaUIApp::renderConcessionsView() {
     for (size_t c = 0; c < cols.size(); ++c) {
         sf::Text ch;
         ch.setFont(Theme::FontPrimary);
-        ch.setCharacterSize(12);
+        ch.setCharacterSize(Theme::scaleFont(12));
         ch.setStyle(sf::Text::Bold);
         ch.setFillColor(sf::Color(100, 116, 139));
         ch.setString(toSfString(cols[c]));
@@ -862,7 +853,7 @@ void CinemaUIApp::renderConcessionsView() {
         sf::String wrappedCode = wrapSfTextString(
             Theme::FontPrimary,
             toSfString(code),
-            13,
+            Theme::scaleFont(13),
             maxCodeW,
             2,
             sf::Text::Bold,
@@ -870,7 +861,7 @@ void CinemaUIApp::renderConcessionsView() {
         );
         sf::Text cCode;
         cCode.setFont(Theme::FontPrimary);
-        cCode.setCharacterSize(13);
+        cCode.setCharacterSize(Theme::scaleFont(13));
         cCode.setStyle(sf::Text::Bold);
         cCode.setLineSpacing(0.90f);
         cCode.setFillColor(sf::Color(3, 105, 161));
@@ -884,7 +875,7 @@ void CinemaUIApp::renderConcessionsView() {
         sf::String wrappedFnbName = wrapSfTextString(
             Theme::FontPrimary,
             toSfString(name),
-            15,
+            Theme::scaleFont(15),
             maxFnbNameW,
             2,
             sf::Text::Bold,
@@ -892,49 +883,19 @@ void CinemaUIApp::renderConcessionsView() {
         );
         sf::Text cName;
         cName.setFont(Theme::FontPrimary);
-        cName.setCharacterSize(15);
+        cName.setCharacterSize(Theme::scaleFont(15));
         cName.setStyle(sf::Text::Bold);
         cName.setLineSpacing(0.88f);
         cName.setFillColor(isSel ? sf::Color(3, 105, 161) : sf::Color(15, 23, 42));
         cName.setString(wrappedFnbName);
-        cName.setPosition(colX[2], ry + (fnbNameLines > 1 ? 10.f : 16.f));
+        sf::FloatRect nb = cName.getLocalBounds();
+        cName.setPosition(colX[2], std::round(ry + rowH * 0.5f - (nb.top + nb.height * 0.5f)));
         window.draw(cName);
-
-        std::string specDesc = "Phục vụ tiêu chuẩn tại quầy Cinestar";
-        if (code == "FB01") specDesc = "Nước giải khát có ga • Cốc giấy lạnh";
-        else if (code == "FB02") specDesc = "Vị cam hoặc chanh • Rót tươi tại vòi";
-        else if (code == "FB03") specDesc = "Bỏng ngô hạt nấm phủ caramel vàng giòn";
-        else if (code == "PRD001") specDesc = "Xô 64oz bắp nóng giòn thơm nức";
-        else if (code == "PRD002") specDesc = "Xô 32oz phần cá nhân tiêu chuẩn";
-        else if (code == "PRD003") specDesc = "Ly 32oz giữ lạnh 120 phút";
-        else if (code == "PRD004") specDesc = "Ly 22oz dung tích phổ thông";
-        else if (loai == "Combo") specDesc = "1 Bắp lớn ngọt + 1 Nước ngọt lớn • Tiết kiệm 15k";
-        else if (loai == "Bap") specDesc = "Bắp rang bơ thơm giòn nóng hổi";
-        else if (loai == "Nuoc") specDesc = "Nước giải khát ướp lạnh tiêu chuẩn";
-
-        std::size_t fnbSpecLines = 1;
-        sf::String wrappedSpec = wrapSfTextString(
-            Theme::FontPrimary,
-            toSfString(specDesc),
-            12,
-            maxFnbNameW,
-            (fnbNameLines > 1) ? 1 : 2,
-            sf::Text::Regular,
-            &fnbSpecLines
-        );
-        sf::Text cSpec;
-        cSpec.setFont(Theme::FontPrimary);
-        cSpec.setCharacterSize(12);
-        cSpec.setLineSpacing(0.88f);
-        cSpec.setFillColor(sf::Color(100, 116, 139));
-        cSpec.setString(wrappedSpec);
-        cSpec.setPosition(colX[2], ry + (fnbNameLines > 1 ? 49.f : 40.f));
-        window.draw(cSpec);
 
         // 4. GIÁ BÁN (Large Bold Price)
         sf::Text cPrice;
         cPrice.setFont(Theme::FontPrimary);
-        cPrice.setCharacterSize(16);
+        cPrice.setCharacterSize(Theme::scaleFont(16));
         cPrice.setStyle(sf::Text::Bold);
         cPrice.setFillColor(sf::Color(3, 105, 161));
         cPrice.setString(toSfString(fmtShortPrice(item.getGiaTien())));
@@ -954,7 +915,7 @@ void CinemaUIApp::renderConcessionsView() {
         );
         sf::Text cCat;
         cCat.setFont(Theme::FontPrimary);
-        cCat.setCharacterSize(12);
+        cCat.setCharacterSize(Theme::scaleFont(12));
         cCat.setStyle(sf::Text::Bold);
         cCat.setFillColor(isCombo ? sf::Color(3, 105, 161) : sf::Color(51, 65, 85));
         cCat.setString(toSfString(catText));
@@ -977,7 +938,7 @@ void CinemaUIApp::renderConcessionsView() {
 
         sf::Text cSt;
         cSt.setFont(Theme::FontPrimary);
-        cSt.setCharacterSize(12);
+        cSt.setCharacterSize(Theme::scaleFont(12));
         cSt.setStyle(sf::Text::Bold);
         cSt.setFillColor(stFg);
         cSt.setString(toSfString(isSelling ? "Đang bán" : "Ngừng bán"));
@@ -991,7 +952,7 @@ void CinemaUIApp::renderConcessionsView() {
     float footerY = cardY + cardH - 42.f;
     sf::Text fnbFoot;
     fnbFoot.setFont(Theme::FontPrimary);
-    fnbFoot.setCharacterSize(13);
+    fnbFoot.setCharacterSize(Theme::scaleFont(13));
     fnbFoot.setFillColor(sf::Color(100, 116, 139));
     fnbFoot.setString(toSfString("Hiển thị " + std::to_string(shownCount) + " trên " + std::to_string(fnbList.size()) + " sản phẩm F&B"));
     fnbFoot.setPosition(leftColX + 24.f, footerY + 4.f);
@@ -999,21 +960,21 @@ void CinemaUIApp::renderConcessionsView() {
 
     float pgX = leftColX + leftColW - 118.f;
     RoundedRectRenderer::render(window, sf::Vector2f(pgX, footerY), sf::Vector2f(28.f, 28.f), 6.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-    sf::Text pgPrev("<", Theme::FontPrimary, 13);
+    sf::Text pgPrev("<", Theme::FontPrimary, Theme::scaleFont(13));
     pgPrev.setStyle(sf::Text::Bold);
     pgPrev.setFillColor(sf::Color(148, 163, 184));
     pgPrev.setPosition(pgX + 10.f, footerY + 5.f);
     window.draw(pgPrev);
 
     RoundedRectRenderer::render(window, sf::Vector2f(pgX + 34.f, footerY), sf::Vector2f(28.f, 28.f), 6.f, sf::Color(3, 105, 161));
-    sf::Text pgOne("1", Theme::FontPrimary, 13);
+    sf::Text pgOne("1", Theme::FontPrimary, Theme::scaleFont(13));
     pgOne.setStyle(sf::Text::Bold);
     pgOne.setFillColor(sf::Color::White);
     pgOne.setPosition(pgX + 44.f, footerY + 5.f);
     window.draw(pgOne);
 
     RoundedRectRenderer::render(window, sf::Vector2f(pgX + 68.f, footerY), sf::Vector2f(28.f, 28.f), 6.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-    sf::Text pgNext(">", Theme::FontPrimary, 13);
+    sf::Text pgNext(">", Theme::FontPrimary, Theme::scaleFont(13));
     pgNext.setStyle(sf::Text::Bold);
     pgNext.setFillColor(sf::Color(148, 163, 184));
     pgNext.setPosition(pgX + 78.f, footerY + 5.f);
@@ -1047,7 +1008,7 @@ void CinemaUIApp::renderConcessionsView() {
 
     sf::Text rTitle;
     rTitle.setFont(Theme::FontPrimary);
-    rTitle.setCharacterSize(18);
+    rTitle.setCharacterSize(Theme::scaleFont(18));
     rTitle.setStyle(sf::Text::Bold);
     rTitle.setFillColor(sf::Color(15, 23, 42));
     rTitle.setString(toSfString("Thông tin sản phẩm F&B"));
@@ -1060,7 +1021,7 @@ void CinemaUIApp::renderConcessionsView() {
         : "Chế độ: Thêm sản phẩm mới";
     sf::Text rSub;
     rSub.setFont(Theme::FontPrimary);
-    rSub.setCharacterSize(13);
+    rSub.setCharacterSize(Theme::scaleFont(13));
     rSub.setStyle(sf::Text::Bold);
     rSub.setFillColor(isEditingFnb ? sf::Color(3, 105, 161) : sf::Color(21, 128, 61));
     rSub.setString(toSfString(modeSubStr));
@@ -1078,7 +1039,7 @@ void CinemaUIApp::renderConcessionsView() {
     );
     sf::Text modePillTxt;
     modePillTxt.setFont(Theme::FontPrimary);
-    modePillTxt.setCharacterSize(12);
+    modePillTxt.setCharacterSize(Theme::scaleFont(12));
     modePillTxt.setStyle(sf::Text::Bold);
     modePillTxt.setFillColor(sf::Color(3, 105, 161));
     modePillTxt.setString(toSfString(isEditingFnb ? "Xem / Sửa" : "Thêm mới"));
@@ -1092,7 +1053,7 @@ void CinemaUIApp::renderConcessionsView() {
     // Large Square Image Slot (96x96, same square style as left table) & Path Input
     sf::Text banLbl;
     banLbl.setFont(Theme::FontPrimary);
-    banLbl.setCharacterSize(12);
+    banLbl.setCharacterSize(Theme::scaleFont(12));
     banLbl.setStyle(sf::Text::Bold);
     banLbl.setFillColor(sf::Color(71, 85, 105));
     banLbl.setString(toSfString("HÌNH ẢNH MÓN ĂN / COMBO QUẦY"));
@@ -1103,39 +1064,10 @@ void CinemaUIApp::renderConcessionsView() {
     std::string previewCode = inputFnbId ? inputFnbId->getText() : "";
     drawFnbImageBox(previewCode, "", gInputX, 182.f, 96.f, 96.f, 14.f, true);
 
-    // Automatic asset convention notice (replaces manual input box to avoid confusion)
-    RoundedRectRenderer::render(window, sf::Vector2f(gInputX + 114.f, 182.f), sf::Vector2f(gInputW - 114.f, 96.f), 10.f, sf::Color(240, 249, 255), 1.f, sf::Color(224, 242, 254));
-
-    sf::Text pathLbl;
-    pathLbl.setFont(Theme::FontPrimary);
-    pathLbl.setCharacterSize(12);
-    pathLbl.setStyle(sf::Text::Bold);
-    pathLbl.setFillColor(sf::Color(3, 105, 161));
-    pathLbl.setString(toSfString("Quy ước hình ảnh tự động:"));
-    pathLbl.setPosition(gInputX + 126.f, 192.f);
-    window.draw(pathLbl);
-
-    sf::Text imgHint;
-    imgHint.setFont(Theme::FontPrimary);
-    imgHint.setCharacterSize(11);
-    imgHint.setFillColor(sf::Color(71, 85, 105));
-    std::string hintExample = previewCode.empty() ? "assets/fnb/<mã_món>.jpg" : ("assets/fnb/" + previewCode + ".jpg");
-    imgHint.setString(toSfString(hintExample));
-    imgHint.setPosition(gInputX + 126.f, 218.f);
-    window.draw(imgHint);
-
-    sf::Text imgDesc;
-    imgDesc.setFont(Theme::FontPrimary);
-    imgDesc.setCharacterSize(10.5);
-    imgDesc.setFillColor(sf::Color(100, 116, 139));
-    imgDesc.setString(toSfString("Tự động liên kết ảnh theo mã món,\ngiữ bộ nhớ đệm cache texture."));
-    imgDesc.setPosition(gInputX + 126.f, 240.f);
-    window.draw(imgDesc);
-
     // Row 1: MÃ SẢN PHẨM & HÌNH THỨC PHỤC VỤ
     sf::Text lblCode;
     lblCode.setFont(Theme::FontPrimary);
-    lblCode.setCharacterSize(12);
+    lblCode.setCharacterSize(Theme::scaleFont(12));
     lblCode.setStyle(sf::Text::Bold);
     lblCode.setFillColor(sf::Color(71, 85, 105));
     if (isEditingFnb) {
@@ -1159,7 +1091,7 @@ void CinemaUIApp::renderConcessionsView() {
 
     sf::Text lblType;
     lblType.setFont(Theme::FontPrimary);
-    lblType.setCharacterSize(12);
+    lblType.setCharacterSize(Theme::scaleFont(12));
     lblType.setStyle(sf::Text::Bold);
     lblType.setFillColor(sf::Color(71, 85, 105));
     lblType.setString(toSfString("HÌNH THỨC PHỤC VỤ"));
@@ -1187,7 +1119,7 @@ void CinemaUIApp::renderConcessionsView() {
 
     sf::Text seg1Txt;
     seg1Txt.setFont(Theme::FontPrimary);
-    seg1Txt.setCharacterSize(13);
+    seg1Txt.setCharacterSize(Theme::scaleFont(13));
     seg1Txt.setStyle(sf::Text::Bold);
     seg1Txt.setFillColor(!isComboMode ? sf::Color(3, 105, 161) : sf::Color(100, 116, 139));
     seg1Txt.setString(toSfString(fnbFormLoai == "Nuoc" ? "Món lẻ (Nước)" : "Món lẻ"));
@@ -1197,7 +1129,7 @@ void CinemaUIApp::renderConcessionsView() {
 
     sf::Text seg2Txt;
     seg2Txt.setFont(Theme::FontPrimary);
-    seg2Txt.setCharacterSize(13);
+    seg2Txt.setCharacterSize(Theme::scaleFont(13));
     seg2Txt.setStyle(sf::Text::Bold);
     seg2Txt.setFillColor(isComboMode ? sf::Color(3, 105, 161) : sf::Color(100, 116, 139));
     seg2Txt.setString(toSfString("Combo gói"));
@@ -1208,7 +1140,7 @@ void CinemaUIApp::renderConcessionsView() {
     // Row 2: TÊN SẢN PHẨM HIỂN THỊ QUẦY
     sf::Text lblName;
     lblName.setFont(Theme::FontPrimary);
-    lblName.setCharacterSize(12);
+    lblName.setCharacterSize(Theme::scaleFont(12));
     lblName.setStyle(sf::Text::Bold);
     lblName.setFillColor(sf::Color(71, 85, 105));
     lblName.setString(toSfString("TÊN SẢN PHẨM HIỂN THỊ QUẦY"));
@@ -1228,7 +1160,7 @@ void CinemaUIApp::renderConcessionsView() {
 
         sf::Text cBoxTitle;
         cBoxTitle.setFont(Theme::FontPrimary);
-        cBoxTitle.setCharacterSize(13);
+        cBoxTitle.setCharacterSize(Theme::scaleFont(13));
         cBoxTitle.setStyle(sf::Text::Bold);
         cBoxTitle.setFillColor(sf::Color(15, 23, 42));
         cBoxTitle.setString(toSfString("Chi tiết định lượng thành phần Combo"));
@@ -1276,7 +1208,7 @@ void CinemaUIApp::renderConcessionsView() {
             RoundedRectRenderer::render(window, sf::Vector2f(gInputX + gInputW - 132.f, boxY + 9.f), sf::Vector2f(120.f, 22.f), 11.f, sf::Color(224, 242, 254));
             sf::Text saveBadge;
             saveBadge.setFont(Theme::FontPrimary);
-            saveBadge.setCharacterSize(11);
+            saveBadge.setCharacterSize(Theme::scaleFont(11));
             saveBadge.setStyle(sf::Text::Bold);
             saveBadge.setFillColor(sf::Color(3, 105, 161));
             saveBadge.setString(toSfString("Tiết kiệm " + fmtShortPrice(saving)));
@@ -1291,7 +1223,7 @@ void CinemaUIApp::renderConcessionsView() {
 
         sf::Text qtyLbl1;
         qtyLbl1.setFont(Theme::FontPrimary);
-        qtyLbl1.setCharacterSize(12);
+        qtyLbl1.setCharacterSize(Theme::scaleFont(12));
         qtyLbl1.setFillColor(sf::Color(100, 116, 139));
         qtyLbl1.setString(toSfString("Số lượng:"));
         qtyLbl1.setPosition(gInputX + gInputW - 138.f, boxY + 49.f);
@@ -1299,13 +1231,13 @@ void CinemaUIApp::renderConcessionsView() {
 
         // Stepper: [-] [qty1] [+]
         RoundedRectRenderer::render(window, sf::Vector2f(gInputX + gInputW - 74.f, boxY + 45.f), sf::Vector2f(22.f, 24.f), 5.f, sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
-        sf::Text minus1("-", Theme::FontPrimary, 13);
+        sf::Text minus1("-", Theme::FontPrimary, Theme::scaleFont(13));
         minus1.setStyle(sf::Text::Bold); minus1.setFillColor(sf::Color(71, 85, 105));
         minus1.setPosition(gInputX + gInputW - 68.f, boxY + 47.f);
         window.draw(minus1);
 
         RoundedRectRenderer::render(window, sf::Vector2f(gInputX + gInputW - 48.f, boxY + 45.f), sf::Vector2f(24.f, 24.f), 5.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
-        sf::Text q1Val(std::to_string(comboItem1Qty), Theme::FontPrimary, 12);
+        sf::Text q1Val(std::to_string(comboItem1Qty), Theme::FontPrimary, Theme::scaleFont(12));
         q1Val.setStyle(sf::Text::Bold);
         q1Val.setFillColor(sf::Color(3, 105, 161));
         sf::FloatRect q1B = q1Val.getLocalBounds();
@@ -1313,7 +1245,7 @@ void CinemaUIApp::renderConcessionsView() {
         window.draw(q1Val);
 
         RoundedRectRenderer::render(window, sf::Vector2f(gInputX + gInputW - 20.f, boxY + 45.f), sf::Vector2f(22.f, 24.f), 5.f, sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
-        sf::Text plus1("+", Theme::FontPrimary, 13);
+        sf::Text plus1("+", Theme::FontPrimary, Theme::scaleFont(13));
         plus1.setStyle(sf::Text::Bold); plus1.setFillColor(sf::Color(71, 85, 105));
         plus1.setPosition(gInputX + gInputW - 14.f, boxY + 47.f);
         window.draw(plus1);
@@ -1324,7 +1256,7 @@ void CinemaUIApp::renderConcessionsView() {
 
         sf::Text qtyLbl2;
         qtyLbl2.setFont(Theme::FontPrimary);
-        qtyLbl2.setCharacterSize(12);
+        qtyLbl2.setCharacterSize(Theme::scaleFont(12));
         qtyLbl2.setFillColor(sf::Color(100, 116, 139));
         qtyLbl2.setString(toSfString("Số lượng:"));
         qtyLbl2.setPosition(gInputX + gInputW - 138.f, boxY + 91.f);
@@ -1332,13 +1264,13 @@ void CinemaUIApp::renderConcessionsView() {
 
         // Stepper: [-] [qty2] [+]
         RoundedRectRenderer::render(window, sf::Vector2f(gInputX + gInputW - 74.f, boxY + 87.f), sf::Vector2f(22.f, 24.f), 5.f, sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
-        sf::Text minus2("-", Theme::FontPrimary, 13);
+        sf::Text minus2("-", Theme::FontPrimary, Theme::scaleFont(13));
         minus2.setStyle(sf::Text::Bold); minus2.setFillColor(sf::Color(71, 85, 105));
         minus2.setPosition(gInputX + gInputW - 68.f, boxY + 89.f);
         window.draw(minus2);
 
         RoundedRectRenderer::render(window, sf::Vector2f(gInputX + gInputW - 48.f, boxY + 87.f), sf::Vector2f(24.f, 24.f), 5.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
-        sf::Text q2Val(std::to_string(comboItem2Qty), Theme::FontPrimary, 12);
+        sf::Text q2Val(std::to_string(comboItem2Qty), Theme::FontPrimary, Theme::scaleFont(12));
         q2Val.setStyle(sf::Text::Bold);
         q2Val.setFillColor(sf::Color(3, 105, 161));
         sf::FloatRect q2B = q2Val.getLocalBounds();
@@ -1346,7 +1278,7 @@ void CinemaUIApp::renderConcessionsView() {
         window.draw(q2Val);
 
         RoundedRectRenderer::render(window, sf::Vector2f(gInputX + gInputW - 20.f, boxY + 87.f), sf::Vector2f(22.f, 24.f), 5.f, sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
-        sf::Text plus2("+", Theme::FontPrimary, 13);
+        sf::Text plus2("+", Theme::FontPrimary, Theme::scaleFont(13));
         plus2.setStyle(sf::Text::Bold); plus2.setFillColor(sf::Color(71, 85, 105));
         plus2.setPosition(gInputX + gInputW - 14.f, boxY + 89.f);
         window.draw(plus2);
@@ -1354,7 +1286,7 @@ void CinemaUIApp::renderConcessionsView() {
         // Bottom summary line inside Combo box
         sf::Text retailTxt;
         retailTxt.setFont(Theme::FontPrimary);
-        retailTxt.setCharacterSize(12);
+        retailTxt.setCharacterSize(Theme::scaleFont(12));
         retailTxt.setFillColor(sf::Color(100, 116, 139));
         retailTxt.setString(toSfString("Tổng giá trị tách lẻ: " + fmtShortPrice(totalRetail)));
         retailTxt.setPosition(gInputX + 14.f, boxY + 124.f);
@@ -1362,7 +1294,7 @@ void CinemaUIApp::renderConcessionsView() {
 
         sf::Text comboPriceTxt;
         comboPriceTxt.setFont(Theme::FontPrimary);
-        comboPriceTxt.setCharacterSize(12);
+        comboPriceTxt.setCharacterSize(Theme::scaleFont(12));
         comboPriceTxt.setStyle(sf::Text::Bold);
         comboPriceTxt.setFillColor(sf::Color(3, 105, 161));
         std::string priceDisp = curPriceDigits.empty() ? "Chưa nhập giá" : fmtShortPrice(curFormPrice);
@@ -1382,7 +1314,7 @@ void CinemaUIApp::renderConcessionsView() {
     // Row 4: GIÁ BÁN NIÊM YẾT (VNĐ) & TRẠNG THÁI KINH DOANH
     sf::Text lblPrice;
     lblPrice.setFont(Theme::FontPrimary);
-    lblPrice.setCharacterSize(12);
+    lblPrice.setCharacterSize(Theme::scaleFont(12));
     lblPrice.setStyle(sf::Text::Bold);
     lblPrice.setFillColor(sf::Color(71, 85, 105));
     lblPrice.setString(toSfString("GIÁ BÁN NIÊM YẾT (VNĐ)"));
@@ -1396,7 +1328,7 @@ void CinemaUIApp::renderConcessionsView() {
 
     sf::Text vndUnit;
     vndUnit.setFont(Theme::FontPrimary);
-    vndUnit.setCharacterSize(12);
+    vndUnit.setCharacterSize(Theme::scaleFont(12));
     vndUnit.setStyle(sf::Text::Bold);
     vndUnit.setFillColor(sf::Color(100, 116, 139));
     vndUnit.setString(toSfString("VNĐ"));
@@ -1405,7 +1337,7 @@ void CinemaUIApp::renderConcessionsView() {
 
     sf::Text lblStatus;
     lblStatus.setFont(Theme::FontPrimary);
-    lblStatus.setCharacterSize(12);
+    lblStatus.setCharacterSize(Theme::scaleFont(12));
     lblStatus.setStyle(sf::Text::Bold);
     lblStatus.setFillColor(sf::Color(71, 85, 105));
     lblStatus.setString(toSfString("TRẠNG THÁI KINH DOANH"));
@@ -1423,7 +1355,7 @@ void CinemaUIApp::renderConcessionsView() {
     );
     sf::Text stBoxTxt;
     stBoxTxt.setFont(Theme::FontPrimary);
-    stBoxTxt.setCharacterSize(14);
+    stBoxTxt.setCharacterSize(Theme::scaleFont(14));
     stBoxTxt.setStyle(sf::Text::Bold);
     stBoxTxt.setFillColor(fnbFormActive ? sf::Color(3, 105, 161) : sf::Color(225, 29, 72));
     stBoxTxt.setString(toSfString(fnbFormActive ? "Đang bán" : "Ngừng bán"));
@@ -1448,7 +1380,7 @@ void CinemaUIApp::renderConcessionsView() {
     // Row 5: GHI CHÚ QUẦY CONCESSION
     sf::Text lblNote;
     lblNote.setFont(Theme::FontPrimary);
-    lblNote.setCharacterSize(12);
+    lblNote.setCharacterSize(Theme::scaleFont(12));
     lblNote.setStyle(sf::Text::Bold);
     lblNote.setFillColor(sf::Color(71, 85, 105));
     lblNote.setString(toSfString("GHI CHÚ QUẦY CONCESSION"));

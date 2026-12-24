@@ -8,17 +8,21 @@
 #include <cmath>
 #include <ctime>
 #include <set>
+#include <limits>
 #include <sqlite3.h>
 
 namespace UI {
 
 static std::string formatDotNumber(long long val) {
     bool neg = false;
+    unsigned long long absVal = 0;
     if (val < 0) {
         neg = true;
-        val = -val;
+        absVal = static_cast<unsigned long long>(-(val + 1)) + 1ULL;
+    } else {
+        absVal = static_cast<unsigned long long>(val);
     }
-    std::string s = std::to_string(val);
+    std::string s = std::to_string(absVal);
     int n = static_cast<int>(s.length()) - 3;
     while (n > 0) {
         s.insert(n, ".");
@@ -35,9 +39,15 @@ static std::string formatDongShort(long long val) {
     return formatDotNumber(val) + " đ";
 }
 
+static std::string formatSignedDong(long long val) {
+    if (val > 0) return "+" + formatDotNumber(val) + " đ";
+    if (val < 0) return formatDotNumber(val) + " đ";
+    return "0 đ";
+}
+
 static std::string getTodayDateStr() {
     std::time_t t = std::time(nullptr);
-    std::tm tmNow;
+    std::tm tmNow{};
 #ifdef _WIN32
     localtime_s(&tmNow, &t);
 #else
@@ -50,7 +60,7 @@ static std::string getTodayDateStr() {
 
 static std::string getCurrentTimeStr() {
     std::time_t t = std::time(nullptr);
-    std::tm tmNow;
+    std::tm tmNow{};
 #ifdef _WIN32
     localtime_s(&tmNow, &t);
 #else
@@ -61,6 +71,45 @@ static std::string getCurrentTimeStr() {
     return std::string(buf);
 }
 
+static std::string getCurrentDateTimeStr() {
+    return getTodayDateStr() + " " + getCurrentTimeStr();
+}
+
+static bool parseCashInputStrict(const std::string& raw, long long& outValue, std::string& outError) {
+    std::string trimmed;
+    for (char ch : raw) {
+        if (ch != ' ' && ch != '\t' && ch != '.' && ch != ',') {
+            trimmed.push_back(ch);
+        }
+    }
+    if (trimmed.empty()) {
+        outError = "Vui lòng nhập số tiền mặt thực tế kiểm đếm.";
+        return false;
+    }
+    if (trimmed[0] == '-') {
+        outError = "Số tiền mặt thực tế không được âm.";
+        return false;
+    }
+    for (char ch : trimmed) {
+        if (ch < '0' || ch > '9') {
+            outError = "Số tiền chỉ được chứa chữ số (0-9).";
+            return false;
+        }
+    }
+    try {
+        long long parsed = std::stoll(trimmed);
+        if (parsed < 0 || parsed > 100000000000LL) {
+            outError = "Số tiền nhập vào vượt quá giới hạn hợp lệ.";
+            return false;
+        }
+        outValue = parsed;
+        return true;
+    } catch (...) {
+        outError = "Số tiền nhập vào không hợp lệ.";
+        return false;
+    }
+}
+
 struct ShiftRecord {
     std::string maCa;
     std::string maNV;
@@ -68,22 +117,25 @@ struct ShiftRecord {
     std::string ngayLam;
     std::string gioBatDau;
     std::string gioKetThuc;
-    long long doanhThu;
-    long long tienThucTe;
-    long long chenhLech;
+    long long doanhThu = 0;
+    long long tienThucTe = 0;
+    long long chenhLech = 0;
     std::string trangThai;
-    bool daKhoa;
+    bool daKhoa = false;
 };
 
 struct AdminShiftMovieStat {
     std::string title;
     std::string detail;
+    long long revenueVal = 0;
     std::string revenue;
     std::string share;
-    bool highlightShare;
+    bool highlightShare = false;
 };
 
 struct AdminTopFnbStat {
+    int qtyVal = 0;
+    long long revVal = 0;
     std::string qty;
     std::string name;
 };
@@ -98,32 +150,31 @@ struct AdminShiftProfile {
     std::string gioBatDau;
     std::string gioKetThuc;
     std::string ngay;
-    long long tongDoanhThu;
-    long long tienThucTe;
-    long long chenhLech;
+    long long tongDoanhThu = 0;
+    long long tienThucTe = 0;
+    long long chenhLech = 0;
     std::string trangThai;
-    bool daKhoa;
-    int tongLuotGD;
-    int phanTramTarget;
-    long long doanhThuVe;
-    int tongSoVe;
-    int veVip;
-    int veThuong;
-    int veSweetbox;
-    long long doanhThuFnb;
-    int soComboMonLe;
-    long long voucherGiamGia;
-    int soLuotVoucher;
-    long long tienMatHT;
-    long long tienMatThucTe;
-    long long quetQrHT;
-    long long quetQrThucTe;
-    int soGdQR;
-    long long caThePosHT;
-    long long caThePosThucTe;
-    int soGdCard;
-    std::string maEdc;
-    long long tienDauCa;
+    bool daKhoa = false;
+    std::string nguoiDuyet;
+    std::string thoiGianDuyet;
+    int tongLuotGD = 0;
+    long long doanhThuVe = 0;
+    int tongSoVe = 0;
+    int veVip = 0;
+    int veThuong = 0;
+    int veSweetbox = 0;
+    long long doanhThuFnb = 0;
+    int soComboMonLe = 0;
+    long long voucherGiamGia = 0;
+    int soLuotVoucher = 0;
+    long long tienMatHT = 0;
+    long long tienMatThucTe = 0;
+    long long quetQrHT = 0;
+    long long quetQrThucTe = 0;
+    int soGdQR = 0;
+    long long caThePosHT = 0;
+    long long caThePosThucTe = 0;
+    int soGdCard = 0;
     std::vector<AdminShiftMovieStat> mvStats;
     std::vector<AdminTopFnbStat> topFnbs;
 };
@@ -156,26 +207,164 @@ static std::string inferShiftNameFromStart(const std::string& gioBD) {
     return "Ca Tối";
 }
 
-static std::string formatShiftTimeSpan(const std::string& gioBD, const std::string& gioKT) {
+static std::string formatShiftTimeShort(const std::string& gioBD, const std::string& gioKT) {
     std::string b = gioBD.size() >= 5 ? gioBD.substr(0, 5) : gioBD;
-    std::string e = gioKT.size() >= 5 ? gioKT.substr(0, 5) : gioKT;
-    int s1 = parseTimeSeconds(gioBD, 0);
-    int s2 = parseTimeSeconds(gioKT, 0);
-    int diffMin = (s2 >= s1) ? ((s2 - s1) / 60) : 0;
-    int dh = diffMin / 60;
-    int dm = diffMin % 60;
-    if (dh > 0 || dm > 0) {
-        return b + " – " + e + " (" + std::to_string(dh) + " giờ " + std::to_string(dm) + " phút)";
+    std::string e = (gioKT == "Đang trực" || gioKT.empty()) ? "Đang trực" : (gioKT.size() >= 5 ? gioKT.substr(0, 5) : gioKT);
+    if (b.empty()) b = "--:--";
+    return b + " - " + e;
+}
+
+static std::string getShiftStatusLabel(const std::string& trangThai) {
+    if (trangThai == "DaDuyet") return "Đã duyệt";
+    if (trangThai == "YeuCauDieuChinh") return "Từ chối";
+    if (trangThai == "DangLam") return "Đang trực";
+    return "Chờ duyệt";
+}
+
+static void getShiftStatusColors(const std::string& trangThai, sf::Color& bg, sf::Color& border, sf::Color& fg, sf::Color& dot) {
+    if (trangThai == "DaDuyet") {
+        bg = sf::Color(220, 252, 231);
+        border = sf::Color(134, 239, 172);
+        fg = sf::Color(21, 128, 61);
+        dot = sf::Color(22, 163, 74);
+    } else if (trangThai == "YeuCauDieuChinh") {
+        bg = sf::Color(254, 226, 226);
+        border = sf::Color(252, 165, 165);
+        fg = sf::Color(185, 28, 28);
+        dot = sf::Color(220, 38, 38);
+    } else if (trangThai == "DangLam") {
+        bg = sf::Color(224, 242, 254);
+        border = sf::Color(125, 211, 252);
+        fg = sf::Color(3, 105, 161);
+        dot = sf::Color(2, 132, 199);
+    } else {
+        bg = sf::Color(254, 243, 199);
+        border = sf::Color(252, 211, 77);
+        fg = sf::Color(180, 83, 9);
+        dot = sf::Color(217, 119, 6);
     }
-    return b + " – " + e;
 }
 
 static std::vector<AdminShiftProfile> s_cachedAdminProfiles;
+static std::vector<ShiftRecord> s_cachedHistoryRecords;
+static std::vector<ShiftRecord> s_cachedStaffHistoryRecords;
 
-static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB() {
-    std::vector<AdminShiftProfile> result;
+static bool compareShiftRecordDesc(const ShiftRecord& a, const ShiftRecord& b) {
+    int ka = DateFormat::dateKey(a.ngayLam);
+    int kb = DateFormat::dateKey(b.ngayLam);
+    if (ka != kb) return ka > kb;
+    int ta = parseTimeSeconds(a.gioBatDau, 0);
+    int tb = parseTimeSeconds(b.gioBatDau, 0);
+    if (ta != tb) return ta > tb;
+    return a.maCa > b.maCa;
+}
+
+static std::vector<ShiftRecord> loadStaffShiftHistoryFromDB(const std::string& staffId, std::string& outError) {
+    outError.clear();
+    std::vector<ShiftRecord> rows;
+    if (staffId.empty()) return rows;
+
     sqlite3* dbConn = nullptr;
     if (sqlite3_open("DATA/cinema.db", &dbConn) != SQLITE_OK || !dbConn) {
+        outError = "Không thể mở cơ sở dữ liệu DATA/cinema.db.";
+        if (dbConn) sqlite3_close(dbConn);
+        return rows;
+    }
+
+    sqlite3_exec(dbConn, "CREATE INDEX IF NOT EXISTS idx_shift_managements_staff_status ON shift_managements(maNhanVien, trangThai);", nullptr, nullptr, nullptr);
+
+    std::string staffFullName;
+    {
+        sqlite3_stmt* uStmt = nullptr;
+        if (sqlite3_prepare_v2(dbConn, "SELECT hoTen FROM users WHERE maNguoiDung = ? LIMIT 1;", -1, &uStmt, nullptr) == SQLITE_OK) {
+            sqlite3_bind_text(uStmt, 1, staffId.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(uStmt) == SQLITE_ROW) {
+                const char* nm = reinterpret_cast<const char*>(sqlite3_column_text(uStmt, 0));
+                if (nm) staffFullName = nm;
+            }
+            sqlite3_finalize(uStmt);
+        }
+    }
+
+    sqlite3_stmt* stmt = nullptr;
+    const char* q =
+        "SELECT maCa, maNhanVien, tenNhanVien, ngayLam, gioBatDau, gioKetThuc, "
+        "doanhThuHeThong, tienThucTe, chenhLech, trangThai, daKhoaBaoCao "
+        "FROM shift_managements WHERE maNhanVien = ?;";
+    if (sqlite3_prepare_v2(dbConn, q, -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(stmt, 1, staffId.c_str(), -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            auto colStr = [&](int c) -> std::string {
+                const char* pStr = reinterpret_cast<const char*>(sqlite3_column_text(stmt, c));
+                return pStr ? std::string(pStr) : "";
+            };
+            ShiftRecord hr;
+            hr.maCa = colStr(0);
+            hr.maNV = colStr(1);
+            hr.tenNV = colStr(2);
+            if (hr.tenNV.empty() || hr.tenNV == "Pham Nhu Anh Thu") {
+                hr.tenNV = !staffFullName.empty() ? staffFullName : hr.maNV;
+            }
+            hr.ngayLam = DateFormat::normalizeDate(colStr(3));
+            hr.gioBatDau = colStr(4);
+            hr.gioKetThuc = colStr(5);
+            try { hr.doanhThu = std::stoll(colStr(6)); } catch (...) { hr.doanhThu = 0; }
+            try { hr.tienThucTe = std::stoll(colStr(7)); } catch (...) { hr.tienThucTe = 0; }
+            hr.chenhLech = hr.tienThucTe - hr.doanhThu;
+            hr.trangThai = colStr(9);
+            hr.daKhoa = (colStr(10) == "true" || colStr(10) == "1");
+            rows.push_back(hr);
+        }
+        sqlite3_finalize(stmt);
+    } else {
+        outError = "Lỗi truy vấn lịch sử ca trực của nhân viên.";
+    }
+    sqlite3_close(dbConn);
+
+    std::sort(rows.begin(), rows.end(), compareShiftRecordDesc);
+    return rows;
+}
+
+static bool verifyAdminManagerPin(const std::string& pin, std::string& outError) {
+    if (pin.empty()) {
+        outError = "Vui lòng nhập mã PIN quản lý.";
+        return false;
+    }
+    sqlite3* dbConn = nullptr;
+    if (sqlite3_open("DATA/cinema.db", &dbConn) != SQLITE_OK || !dbConn) {
+        if (dbConn) sqlite3_close(dbConn);
+        outError = "Không thể kết nối CSDL để xác thực mã PIN.";
+        return false;
+    }
+
+    bool valid = false;
+    sqlite3_stmt* stmt = nullptr;
+    const char* qPin = "SELECT 1 FROM users WHERE vaiTro='Admin' AND trangThaiLamViec!='DaNghi' AND matKhau=? LIMIT 1;";
+    if (sqlite3_prepare_v2(dbConn, qPin, -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(stmt, 1, pin.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            valid = true;
+        }
+        sqlite3_finalize(stmt);
+    } else {
+        outError = "Lỗi truy vấn xác thực mã PIN quản lý.";
+    }
+    sqlite3_close(dbConn);
+
+    if (!valid && outError.empty()) {
+        outError = "Mã PIN quản lý không chính xác.";
+    }
+    return valid;
+}
+
+static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB(std::string& outError) {
+    outError.clear();
+    std::vector<AdminShiftProfile> result;
+    s_cachedHistoryRecords.clear();
+
+    sqlite3* dbConn = nullptr;
+    if (sqlite3_open("DATA/cinema.db", &dbConn) != SQLITE_OK || !dbConn) {
+        outError = "Không thể mở cơ sở dữ liệu DATA/cinema.db.";
         if (dbConn) sqlite3_close(dbConn);
         return result;
     }
@@ -194,16 +383,36 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB() {
         }
     }
 
-    // Load all shift records ordered by maCa DESC
+    // Check optional audit columns on shift_managements
+    bool hasAuditCols = false;
+    {
+        sqlite3_stmt* pStmt = nullptr;
+        if (sqlite3_prepare_v2(dbConn, "PRAGMA table_info(shift_managements);", -1, &pStmt, nullptr) == SQLITE_OK) {
+            bool hasApprover = false, hasTime = false;
+            while (sqlite3_step(pStmt) == SQLITE_ROW) {
+                const char* colName = reinterpret_cast<const char*>(sqlite3_column_text(pStmt, 1));
+                if (colName) {
+                    std::string cn(colName);
+                    if (cn == "nguoiDuyet") hasApprover = true;
+                    if (cn == "thoiGianDuyet") hasTime = true;
+                }
+            }
+            hasAuditCols = hasApprover && hasTime;
+            sqlite3_finalize(pStmt);
+        }
+    }
+
     struct RawShiftRow {
-        std::string maCa, maNV, tenNV, ngayLam, gioBD, gioKT, trangThai;
+        std::string maCa, maNV, tenNV, ngayLam, gioBD, gioKT, trangThai, nguoiDuyet, thoiGianDuyet;
         long long doanhThu = 0, tienThucTe = 0, chenhLech = 0;
         bool daKhoa = false;
     };
     std::vector<RawShiftRow> shiftRows;
     {
         sqlite3_stmt* stmt = nullptr;
-        const char* q = "SELECT maCa, maNhanVien, tenNhanVien, ngayLam, gioBatDau, gioKetThuc, doanhThuHeThong, tienThucTe, chenhLech, trangThai, daKhoaBaoCao FROM shift_managements ORDER BY maCa DESC;";
+        const char* q = hasAuditCols
+            ? "SELECT maCa, maNhanVien, tenNhanVien, ngayLam, gioBatDau, gioKetThuc, doanhThuHeThong, tienThucTe, chenhLech, trangThai, daKhoaBaoCao, COALESCE(nguoiDuyet,''), COALESCE(thoiGianDuyet,'') FROM shift_managements ORDER BY maCa DESC;"
+            : "SELECT maCa, maNhanVien, tenNhanVien, ngayLam, gioBatDau, gioKetThuc, doanhThuHeThong, tienThucTe, chenhLech, trangThai, daKhoaBaoCao FROM shift_managements ORDER BY maCa DESC;";
         if (sqlite3_prepare_v2(dbConn, q, -1, &stmt, nullptr) == SQLITE_OK) {
             while (sqlite3_step(stmt) == SQLITE_ROW) {
                 auto colStr = [&](int c) -> std::string {
@@ -222,25 +431,47 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB() {
                 r.gioKT = colStr(5);
                 try { r.doanhThu = std::stoll(colStr(6)); } catch (...) { r.doanhThu = 0; }
                 try { r.tienThucTe = std::stoll(colStr(7)); } catch (...) { r.tienThucTe = 0; }
-                try { r.chenhLech = std::stoll(colStr(8)); } catch (...) { r.chenhLech = r.tienThucTe - r.doanhThu; }
+                r.chenhLech = r.tienThucTe - r.doanhThu;
                 r.trangThai = colStr(9);
                 r.daKhoa = (colStr(10) == "true" || colStr(10) == "1");
+                if (hasAuditCols) {
+                    r.nguoiDuyet = colStr(11);
+                    r.thoiGianDuyet = colStr(12);
+                }
                 shiftRows.push_back(r);
+
+                ShiftRecord hr;
+                hr.maCa = r.maCa;
+                hr.maNV = r.maNV;
+                hr.tenNV = r.tenNV;
+                hr.ngayLam = r.ngayLam;
+                hr.gioBatDau = r.gioBD;
+                hr.gioKetThuc = r.gioKT;
+                hr.doanhThu = r.doanhThu;
+                hr.tienThucTe = r.tienThucTe;
+                hr.chenhLech = r.chenhLech;
+                hr.trangThai = r.trangThai;
+                hr.daKhoa = r.daKhoa;
+                s_cachedHistoryRecords.push_back(hr);
             }
             sqlite3_finalize(stmt);
+        } else {
+            outError = "Lỗi đọc bảng shift_managements từ cơ sở dữ liệu.";
+            sqlite3_close(dbConn);
+            return result;
         }
     }
 
-    // Load all invoices
+    // Load all valid invoices once
     struct RawInv {
-        std::string maHD, maNV, dateStr, timeStr, method;
+        std::string maHD, maNV, dateStr, timeStr, method, maCa;
         long long tongTien = 0;
         int timeSec = 0;
     };
     std::vector<RawInv> allInvs;
     {
         sqlite3_stmt* stmt = nullptr;
-        const char* q = "SELECT maHoaDon, maNhanVien, thoiGianLap, tongTien, hinhThucThanhToan FROM invoices WHERE trangThaiThanhToan != 'DaHuy';";
+        const char* q = "SELECT maHoaDon, maNhanVien, thoiGianLap, tongTien, hinhThucThanhToan, maCa FROM invoices WHERE trangThaiThanhToan != 'DaHuy';";
         if (sqlite3_prepare_v2(dbConn, q, -1, &stmt, nullptr) == SQLITE_OK) {
             while (sqlite3_step(stmt) == SQLITE_ROW) {
                 auto colStr = [&](int c) -> std::string {
@@ -262,6 +493,7 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB() {
                 inv.timeSec = parseTimeSeconds(inv.timeStr, 12 * 3600);
                 try { inv.tongTien = std::stoll(colStr(3)); } catch (...) { inv.tongTien = 0; }
                 inv.method = colStr(4);
+                inv.maCa = colStr(5);
                 allInvs.push_back(inv);
             }
             sqlite3_finalize(stmt);
@@ -277,15 +509,15 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB() {
         p.maNV = sr.maNV;
         p.gioBatDau = sr.gioBD;
         p.gioKetThuc = sr.gioKT;
-        p.khungGio = formatShiftTimeSpan(sr.gioBD, sr.gioKT);
+        p.khungGio = formatShiftTimeShort(sr.gioBD, sr.gioKT);
         p.ngay = sr.ngayLam;
         p.tongDoanhThu = sr.doanhThu;
         p.tienThucTe = sr.tienThucTe;
         p.chenhLech = sr.tienThucTe - sr.doanhThu;
         p.trangThai = sr.trangThai;
         p.daKhoa = sr.daKhoa;
-        p.maEdc = "#" + sr.maCa;
-        p.tienDauCa = 1500000;
+        p.nguoiDuyet = sr.nguoiDuyet;
+        p.thoiGianDuyet = sr.thoiGianDuyet;
 
         int startSec = parseTimeSeconds(sr.gioBD, 0);
         int endSec = parseTimeSeconds(sr.gioKT, 24 * 3600 - 1);
@@ -296,36 +528,51 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB() {
         int qrCnt = 0, cardCnt = 0;
 
         for (const auto& inv : allInvs) {
-            if (inv.dateStr != sr.ngayLam) continue;
-            if (!staffIdMatches(inv.maNV, sr.maNV)) continue;
-            if (inv.timeSec >= startSec && inv.timeSec <= endSec + 300) {
-                matchedInvIds.push_back(inv.maHD);
-                if (inv.method == "QueQR" || inv.method == "QR_PAY") {
-                    invQr += inv.tongTien;
-                    qrCnt++;
-                } else if (inv.method == "TheNganHang" || inv.method == "CARD") {
-                    invCard += inv.tongTien;
-                    cardCnt++;
-                } else {
-                    invCash += inv.tongTien;
+            bool match = false;
+            if (!inv.maCa.empty() && !sr.maCa.empty() && inv.maCa == sr.maCa) {
+                match = true;
+            } else if (inv.dateStr == sr.ngayLam && staffIdMatches(inv.maNV, sr.maNV)) {
+                if (inv.timeSec >= startSec && inv.timeSec <= endSec + 300) {
+                    match = true;
                 }
+            }
+            if (!match) continue;
+
+            matchedInvIds.push_back(inv.maHD);
+            if (inv.method == "QueQR" || inv.method == "QR_PAY") {
+                invQr += inv.tongTien;
+                qrCnt++;
+            } else if (inv.method == "TheNganHang" || inv.method == "CARD") {
+                invCard += inv.tongTien;
+                cardCnt++;
+            } else {
+                invCash += inv.tongTien;
             }
         }
 
         p.tongLuotGD = static_cast<int>(matchedInvIds.size());
-        p.phanTramTarget = (p.tongDoanhThu > 0) ? std::min(150, std::max(10, static_cast<int>((p.tongDoanhThu * 100) / 200000))) : 0;
 
-        // Payment breakdown reconciled against the shift record's actual doanhThuHeThong & tienThucTe
-        p.quetQrHT = std::min(p.tongDoanhThu, invQr);
-        p.quetQrThucTe = p.quetQrHT;
+        // Payment breakdown: strictly consistent with p.tongDoanhThu & p.tienThucTe
+        p.quetQrHT = std::min(std::max(0LL, p.tongDoanhThu), invQr);
         p.soGdQR = qrCnt;
 
         p.caThePosHT = std::min(std::max(0LL, p.tongDoanhThu - p.quetQrHT), invCard);
-        p.caThePosThucTe = p.caThePosHT;
         p.soGdCard = cardCnt;
 
         p.tienMatHT = std::max(0LL, p.tongDoanhThu - p.quetQrHT - p.caThePosHT);
-        p.tienMatThucTe = std::max(0LL, p.tienThucTe - p.quetQrThucTe - p.caThePosThucTe);
+
+        if (p.tienThucTe >= p.quetQrHT + p.caThePosHT) {
+            p.quetQrThucTe = p.quetQrHT;
+            p.caThePosThucTe = p.caThePosHT;
+            p.tienMatThucTe = p.tienThucTe - p.quetQrThucTe - p.caThePosThucTe;
+        } else {
+            long long rem = std::max(0LL, p.tienThucTe);
+            p.quetQrThucTe = std::min(p.quetQrHT, rem);
+            rem -= p.quetQrThucTe;
+            p.caThePosThucTe = std::min(p.caThePosHT, rem);
+            rem -= p.caThePosThucTe;
+            p.tienMatThucTe = rem;
+        }
 
         // Ticket & F&B breakdown for matched invoices
         long long rawTicketRev = 0;
@@ -341,20 +588,35 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB() {
 
         long long rawFnbRev = 0;
         int fnbQtyTotal = 0;
-        std::map<std::string, int> fnbItemQty;
+        struct FnbAgg {
+            int qty = 0;
+            long long rev = 0;
+        };
+        std::map<std::string, FnbAgg> fnbItemAgg;
+
+        sqlite3_stmt* tkStmt = nullptr;
+        const char* qTk =
+            "SELECT t.maSuatChieu, t.maGhe, CAST(t.giaVeThucTe AS INTEGER), "
+            "COALESCE(m.tenPhim, s.maPhim, 'Phim chiếu rạp'), "
+            "COALESCE(st.loaiGhe, '') "
+            "FROM tickets t "
+            "LEFT JOIN showtimes s ON t.maSuatChieu = s.maSuatChieu "
+            "LEFT JOIN movies m ON s.maPhim = m.maPhim "
+            "LEFT JOIN seats st ON st.maPhong = s.maPhong AND st.maGhe = t.maGhe "
+            "WHERE t.maHoaDon = ? AND COALESCE(t.trangThaiSuDung, '') != 'DaHuy';";
+        bool tkPrepared = (sqlite3_prepare_v2(dbConn, qTk, -1, &tkStmt, nullptr) == SQLITE_OK);
+
+        sqlite3_stmt* fbStmt = nullptr;
+        const char* qFb =
+            "SELECT COALESCE(NULLIF(tenMatHangTaiThoiDiem, ''), maMatHang), CAST(soLuong AS INTEGER), CAST(thanhTien AS INTEGER) "
+            "FROM invoice_fb_items WHERE maHoaDon = ?;";
+        bool fbPrepared = (sqlite3_prepare_v2(dbConn, qFb, -1, &fbStmt, nullptr) == SQLITE_OK);
 
         for (const auto& hdId : matchedInvIds) {
-            // Query tickets for this invoice
-            std::string qTk = "SELECT t.maSuatChieu, t.maGhe, CAST(t.giaVeThucTe AS INTEGER), "
-                              "COALESCE(m.tenPhim, s.maPhim, 'Phim chiếu rạp'), "
-                              "COALESCE(st.loaiGhe, '') "
-                              "FROM tickets t "
-                              "LEFT JOIN showtimes s ON t.maSuatChieu = s.maSuatChieu "
-                              "LEFT JOIN movies m ON s.maPhim = m.maPhim "
-                              "LEFT JOIN seats st ON st.maPhong = s.maPhong AND st.maGhe = t.maGhe "
-                              "WHERE t.maHoaDon = '" + hdId + "';";
-            sqlite3_stmt* tkStmt = nullptr;
-            if (sqlite3_prepare_v2(dbConn, qTk.c_str(), -1, &tkStmt, nullptr) == SQLITE_OK) {
+            if (tkPrepared) {
+                sqlite3_reset(tkStmt);
+                sqlite3_clear_bindings(tkStmt);
+                sqlite3_bind_text(tkStmt, 1, hdId.c_str(), -1, SQLITE_TRANSIENT);
                 while (sqlite3_step(tkStmt) == SQLITE_ROW) {
                     const char* cSc = reinterpret_cast<const char*>(sqlite3_column_text(tkStmt, 0));
                     const char* cGhe = reinterpret_cast<const char*>(sqlite3_column_text(tkStmt, 1));
@@ -386,14 +648,12 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB() {
                     else ma.std++;
                     ma.rev += gGia;
                 }
-                sqlite3_finalize(tkStmt);
             }
 
-            // Query F&B items for this invoice
-            std::string qFb = "SELECT COALESCE(tenMatHang, maMatHang), CAST(soLuong AS INTEGER), CAST(thanhTien AS INTEGER) "
-                              "FROM invoice_fb_items WHERE maHoaDon = '" + hdId + "';";
-            sqlite3_stmt* fbStmt = nullptr;
-            if (sqlite3_prepare_v2(dbConn, qFb.c_str(), -1, &fbStmt, nullptr) == SQLITE_OK) {
+            if (fbPrepared) {
+                sqlite3_reset(fbStmt);
+                sqlite3_clear_bindings(fbStmt);
+                sqlite3_bind_text(fbStmt, 1, hdId.c_str(), -1, SQLITE_TRANSIENT);
                 while (sqlite3_step(fbStmt) == SQLITE_ROW) {
                     const char* cName = reinterpret_cast<const char*>(sqlite3_column_text(fbStmt, 0));
                     int qty = sqlite3_column_int(fbStmt, 1);
@@ -402,46 +662,32 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB() {
                     if (qty <= 0) qty = 1;
                     rawFnbRev += tt;
                     fnbQtyTotal += qty;
-                    fnbItemQty[nm] += qty;
+                    fnbItemAgg[nm].qty += qty;
+                    fnbItemAgg[nm].rev += tt;
                 }
-                sqlite3_finalize(fbStmt);
             }
         }
 
-        if (!matchedInvIds.empty() && (rawTicketRev + rawFnbRev > 0)) {
-            p.doanhThuVe = rawTicketRev;
-            p.tongSoVe = totalTickets;
-            p.veVip = vipCnt;
-            p.veThuong = stdCnt;
-            p.veSweetbox = swCnt;
-            p.doanhThuFnb = rawFnbRev;
-            p.soComboMonLe = fnbQtyTotal;
+        if (tkPrepared) sqlite3_finalize(tkStmt);
+        if (fbPrepared) sqlite3_finalize(fbStmt);
 
-            long long grossSum = rawTicketRev + rawFnbRev;
-            if (grossSum > p.tongDoanhThu) {
-                p.voucherGiamGia = grossSum - p.tongDoanhThu;
-                p.soLuotVoucher = std::max(1, static_cast<int>(matchedInvIds.size()));
-            } else {
-                p.voucherGiamGia = 0;
-                p.soLuotVoucher = 0;
-                if (grossSum < p.tongDoanhThu) {
-                    p.doanhThuVe += (p.tongDoanhThu - grossSum);
-                }
-            }
+        // Keep ticket revenue and F&B revenue strictly derived from the exact matched valid invoices
+        // so Doanh thu vé === sum(Doanh thu theo suất chiếu) and F&B is never misclassified into tickets.
+        p.doanhThuVe = rawTicketRev;
+        p.tongSoVe = totalTickets;
+        p.veVip = vipCnt;
+        p.veThuong = stdCnt;
+        p.veSweetbox = swCnt;
+        p.doanhThuFnb = rawFnbRev;
+        p.soComboMonLe = fnbQtyTotal;
+
+        long long grossSum = rawTicketRev + rawFnbRev;
+        if (!matchedInvIds.empty() && grossSum > p.tongDoanhThu) {
+            p.voucherGiamGia = grossSum - p.tongDoanhThu;
+            p.soLuotVoucher = std::max(1, static_cast<int>(matchedInvIds.size()));
         } else {
-            // Shift record in shift_managements has no detailed invoice child rows in DB
-            p.doanhThuVe = p.tongDoanhThu;
-            p.doanhThuFnb = 0;
-            p.soComboMonLe = 0;
             p.voucherGiamGia = 0;
             p.soLuotVoucher = 0;
-            p.tongSoVe = totalTickets;
-            p.veVip = vipCnt;
-            p.veThuong = stdCnt;
-            p.veSweetbox = swCnt;
-            if (p.tongLuotGD == 0 && p.tongDoanhThu > 0) {
-                p.tongLuotGD = 1;
-            }
         }
 
         for (const auto& kv : movieAggMap) {
@@ -449,74 +695,213 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB() {
             AdminShiftMovieStat ms;
             ms.title = ma.title;
             int scCount = std::max(1, static_cast<int>(ma.showtimes.size()));
-            std::string brk;
-            if (ma.vip > 0) brk += (brk.empty() ? "" : ", ") + std::string("VIP: ") + std::to_string(ma.vip);
-            if (ma.std > 0) brk += (brk.empty() ? "" : ", ") + std::string("Thường: ") + std::to_string(ma.std);
-            if (ma.sw > 0)  brk += (brk.empty() ? "" : ", ") + std::string("Sweetbox: ") + std::to_string(ma.sw);
-            ms.detail = std::to_string(scCount) + " suất  •  " + std::to_string(ma.total) + " vé" + (brk.empty() ? "" : (" (" + brk + ")"));
+            ms.detail = std::to_string(scCount) + " suất  •  " + std::to_string(ma.total) + " vé";
+            ms.revenueVal = ma.rev;
             ms.revenue = formatDongShort(ma.rev);
-            double pct = (p.tongSoVe > 0) ? (ma.total * 100.0 / p.tongSoVe) : 100.0;
+            double pct = (p.tongSoVe > 0) ? (ma.total * 100.0 / p.tongSoVe) : 0.0;
             char pctBuf[32];
-            std::snprintf(pctBuf, sizeof(pctBuf), "Chiếm %.1f%% vé", pct);
+            std::snprintf(pctBuf, sizeof(pctBuf), "%.1f%% vé", pct);
             ms.share = pctBuf;
-            ms.highlightShare = (pct >= 50.0);
+            ms.highlightShare = (pct >= 40.0);
             p.mvStats.push_back(ms);
         }
-        if (p.mvStats.empty()) {
-            p.mvStats.push_back({
-                p.tongDoanhThu > 0 ? ("Doanh thu ca " + p.maCa + " (Ghi nhận tổng hợp)") : "Chưa phát sinh giao dịch vé trong ca",
-                p.tongDoanhThu > 0 ? ("Tổng hợp từ dữ liệu ca " + p.maCa + " • Ngày " + p.ngay) : ("Ca trực " + p.maCa + " • Ngày " + p.ngay),
-                formatDongShort(p.doanhThuVe),
-                p.tongDoanhThu > 0 ? "100% doanh thu vé" : "0 vé",
-                p.tongDoanhThu > 0
-            });
-        }
+        std::sort(p.mvStats.begin(), p.mvStats.end(), [](const AdminShiftMovieStat& a, const AdminShiftMovieStat& b) {
+            return a.revenueVal > b.revenueVal;
+        });
 
-        for (const auto& kv : fnbItemQty) {
-            p.topFnbs.push_back({std::to_string(kv.second) + " phần", kv.first});
-            if (p.topFnbs.size() >= 3) break;
+        for (const auto& kv : fnbItemAgg) {
+            AdminTopFnbStat fs;
+            fs.qtyVal = kv.second.qty;
+            fs.revVal = kv.second.rev;
+            fs.qty = std::to_string(kv.second.qty) + " phần";
+            fs.name = kv.first;
+            p.topFnbs.push_back(fs);
         }
-        if (p.topFnbs.empty()) {
-            p.topFnbs.push_back({"0 phần", "Chưa phát sinh F&B"});
-        }
+        std::sort(p.topFnbs.begin(), p.topFnbs.end(), [](const AdminTopFnbStat& a, const AdminTopFnbStat& b) {
+            if (a.qtyVal != b.qtyVal) return a.qtyVal > b.qtyVal;
+            return a.revVal > b.revVal;
+        });
 
         result.push_back(p);
     }
 
+    std::sort(s_cachedHistoryRecords.begin(), s_cachedHistoryRecords.end(), compareShiftRecordDesc);
     sqlite3_close(dbConn);
-
-    if (result.empty()) {
-        AdminShiftProfile emptyP{};
-        emptyP.maCa = "CA00";
-        emptyP.tenCa = "Chưa có ca";
-        emptyP.quay = "Quầy 01";
-        emptyP.thuNgan = "Chưa có dữ liệu";
-        emptyP.maNV = "N/A";
-        emptyP.khungGio = "--:-- – --:--";
-        emptyP.gioBatDau = "08:00";
-        emptyP.gioKetThuc = "16:00";
-        emptyP.ngay = getTodayDateStr();
-        emptyP.trangThai = "ChoDuyet";
-        emptyP.maEdc = "#00";
-        emptyP.tienDauCa = 1500000;
-        emptyP.mvStats.push_back({"Chưa có dữ liệu ca trực", "0 suất • 0 vé", "0 đ", "0% vé", false});
-        emptyP.topFnbs.push_back({"0 phần", "Chưa có dữ liệu"});
-        result.push_back(emptyP);
-    }
     return result;
 }
 
-static const std::vector<AdminShiftProfile>& getAdminShiftProfiles() {
-    if (s_cachedAdminProfiles.empty()) {
-        s_cachedAdminProfiles = loadAdminShiftProfilesFromDB();
+void CinemaUIApp::syncShiftReportLayout(float viewW, float viewH) {
+    float safeW = std::max(1100.f, viewW);
+    float safeH = std::max(760.f, viewH);
+    float padX = 20.f;
+    float startX = sidebarWidth + padX;
+    float contentW = std::max(800.f, safeW - startX - padX);
+
+    if ((currentUserRole == "Admin" || currentUserRole == "Khách") && !adminShowHistorySubView) {
+        // Header action buttons (right side of top card, y = 16, h = 84)
+        float btnH = 40.f;
+        float btnY = 16.f + (84.f - btnH) * 0.5f;
+        float btnGap = 10.f;
+        float wRefresh = 112.f;
+        float wHistory = 104.f;
+        float wCycle = 128.f;
+
+        float xRefresh = startX + contentW - 18.f - wRefresh;
+        float xHistory = xRefresh - btnGap - wHistory;
+        float xCycle = xHistory - btnGap - wCycle;
+
+        if (btnAdminShiftRefresh) {
+            btnAdminShiftRefresh->setPosition(sf::Vector2f(xRefresh, btnY));
+            btnAdminShiftRefresh->setSize(sf::Vector2f(wRefresh, btnH));
+        }
+        if (btnAdminShiftHistory) {
+            btnAdminShiftHistory->setText("Lịch sử");
+            btnAdminShiftHistory->setPosition(sf::Vector2f(xHistory, btnY));
+            btnAdminShiftHistory->setSize(sf::Vector2f(wHistory, btnH));
+        }
+        if (btnAdminShiftExit) {
+            btnAdminShiftExit->setPosition(sf::Vector2f(xCycle, btnY));
+            btnAdminShiftExit->setSize(sf::Vector2f(wCycle, btnH));
+        }
+
+        // Waiting-state CTA button (centered in empty state card)
+        if (btnAdminOpenShiftPicker) {
+            float openW = 220.f;
+            float openH = 44.f;
+            btnAdminOpenShiftPicker->setPosition(sf::Vector2f(std::round(startX + (contentW - openW) * 0.5f), 120.f + 172.f));
+            btnAdminOpenShiftPicker->setSize(sf::Vector2f(openW, openH));
+        }
+
+        // Shift Picker Modal Search Input
+        if (inputAdminShiftSearch) {
+            float mW = std::min(880.f, safeW - 80.f);
+            float mH = std::min(580.f, safeH - 80.f);
+            float mX = std::round((safeW - mW) * 0.5f);
+            float mY = std::round((safeH - mH) * 0.5f);
+            float searchW = std::min(280.f, std::max(180.f, mW * 0.32f));
+            inputAdminShiftSearch->setPosition(sf::Vector2f(mX + mW - 24.f - searchW, mY + 68.f));
+            inputAdminShiftSearch->setSize(sf::Vector2f(searchW, 38.f));
+        }
+
+        // Main 2-column body (y = 254 .. safeH - 16)
+        float bodyY = 254.f;
+        float bodyH = std::max(500.f, safeH - bodyY - 16.f);
+        float colGap = 16.f;
+        float leftW = std::round((contentW - colGap) * 0.575f);
+
+        float payCardH = std::round(bodyH * 0.565f);
+        float handCardY = bodyY + payCardH + 14.f;
+        float handCardH = std::max(210.f, bodyH - payCardH - 14.f);
+
+        float innerX = startX + 20.f;
+        float innerW = leftW - 40.f;
+        float fieldGap = 16.f;
+        float fieldW = (innerW - fieldGap) * 0.5f;
+        float inputY = handCardY + 86.f;
+        float inputH = 44.f;
+
+        if (adminNextCashierDropdown) {
+            adminNextCashierDropdown->setPosition(sf::Vector2f(innerX, inputY));
+            adminNextCashierDropdown->setSize(sf::Vector2f(fieldW, inputH));
+            adminNextCashierDropdown->setOpenUpward(true);
+        }
+        if (inputAdminManagerPin) {
+            inputAdminManagerPin->setPosition(sf::Vector2f(innerX + fieldW + fieldGap, inputY));
+            inputAdminManagerPin->setSize(sf::Vector2f(fieldW, inputH));
+        }
+
+        float actBtnH = 46.f;
+        float actBtnY = handCardY + handCardH - actBtnH - 18.f;
+        float actGap = 12.f;
+        float wHandover = std::round((innerW - 2.f * actGap) * 0.38f);
+        float wApprove = std::round((innerW - 2.f * actGap) * 0.34f);
+        float wReject = innerW - 2.f * actGap - wHandover - wApprove;
+
+        if (btnAdminCashierHandover) {
+            btnAdminCashierHandover->setPosition(sf::Vector2f(innerX, actBtnY));
+            btnAdminCashierHandover->setSize(sf::Vector2f(wHandover, actBtnH));
+        }
+        if (btnAdminManagerApprove) {
+            btnAdminManagerApprove->setPosition(sf::Vector2f(innerX + wHandover + actGap, actBtnY));
+            btnAdminManagerApprove->setSize(sf::Vector2f(wApprove, actBtnH));
+        }
+        if (btnAdminManagerReject) {
+            btnAdminManagerReject->setPosition(sf::Vector2f(innerX + wHandover + actGap + wApprove + actGap, actBtnY));
+            btnAdminManagerReject->setSize(sf::Vector2f(wReject, actBtnH));
+        }
+    } else {
+        // Mode B: Staff Shift Audit / Admin History Subview
+        float btnH = 40.f;
+        float btnY = 26.f;
+        float btnGap = 10.f;
+        float wRefresh = 112.f;
+        float wExport = 152.f;
+        float wBack = 156.f;
+
+        float xRefresh = startX + contentW - 18.f - wRefresh;
+        float xExport = xRefresh - btnGap - wExport;
+        float xBack = xExport - btnGap - wBack;
+
+        bool isStaffShiftMode = (currentUserRole == "Staff");
+        if (btnShiftRefresh) {
+            btnShiftRefresh->setPosition(sf::Vector2f(xRefresh, btnY));
+            btnShiftRefresh->setSize(sf::Vector2f(wRefresh, btnH));
+            btnShiftRefresh->setFontSize(Theme::scaleFont(isStaffShiftMode ? 17 : 14));
+        }
+        if (btnShiftExportReport) {
+            btnShiftExportReport->setPosition(sf::Vector2f(xExport, btnY));
+            btnShiftExportReport->setSize(sf::Vector2f(wExport, btnH));
+        }
+        if (btnAdminShiftHistory) {
+            btnAdminShiftHistory->setText("← Đối soát ca");
+            btnAdminShiftHistory->setPosition(sf::Vector2f(xBack, btnY));
+            btnAdminShiftHistory->setSize(sf::Vector2f(wBack, btnH));
+        }
+
+        float leftCardW = std::min(436.f, std::round(contentW * 0.31f));
+        float topLeftCardY = 248.f;
+        if (inputShiftActualCash) {
+            inputShiftActualCash->setPosition(sf::Vector2f(startX + 20.f, topLeftCardY + 98.f));
+            inputShiftActualCash->setSize(sf::Vector2f(leftCardW - 40.f, 44.f));
+            inputShiftActualCash->setFontSize(Theme::scaleFont(isStaffShiftMode ? 17 : 14));
+        }
+        if (btnShiftOpenShift) {
+            btnShiftOpenShift->setPosition(sf::Vector2f(startX + 20.f, topLeftCardY + 148.f));
+            btnShiftOpenShift->setSize(sf::Vector2f(leftCardW - 40.f, 46.f));
+            btnShiftOpenShift->setFontSize(Theme::scaleFont(18));
+        }
+        float bGap = 12.f;
+        float bW = (leftCardW - 40.f - bGap) * 0.5f;
+        if (btnShiftCalculate) {
+            btnShiftCalculate->setPosition(sf::Vector2f(startX + 20.f, topLeftCardY + 158.f));
+            btnShiftCalculate->setSize(sf::Vector2f(bW, 44.f));
+            btnShiftCalculate->setFontSize(Theme::scaleFont(isStaffShiftMode ? 17 : 14));
+        }
+        if (btnShiftCloseShift) {
+            btnShiftCloseShift->setPosition(sf::Vector2f(startX + 20.f + bW + bGap, topLeftCardY + 158.f));
+            btnShiftCloseShift->setSize(sf::Vector2f(bW, 44.f));
+            btnShiftCloseShift->setFontSize(Theme::scaleFont(isStaffShiftMode ? 17 : 14));
+        }
+
+        float rightPanelX = startX + leftCardW + 16.f;
+        float rightPanelW = contentW - leftCardW - 16.f;
+        float rightPanelH = std::max(440.f, safeH - topLeftCardY - 24.f);
+        float pagY = topLeftCardY + rightPanelH - 46.f;
+
+        if (btnShiftNextPage) {
+            btnShiftNextPage->setPosition(sf::Vector2f(rightPanelX + rightPanelW - 76.f, pagY));
+            btnShiftNextPage->setSize(sf::Vector2f(56.f, 32.f));
+            btnShiftNextPage->setFontSize(Theme::scaleFont(isStaffShiftMode ? 15 : 13));
+        }
+        if (btnShiftPrevPage) {
+            btnShiftPrevPage->setPosition(sf::Vector2f(rightPanelX + rightPanelW - 180.f, pagY));
+            btnShiftPrevPage->setSize(sf::Vector2f(62.f, 32.f));
+            btnShiftPrevPage->setFontSize(Theme::scaleFont(isStaffShiftMode ? 15 : 13));
+        }
     }
-    return s_cachedAdminProfiles;
 }
 
 void CinemaUIApp::setupShiftReportView() {
-    float startX = sidebarWidth + 24.f; // 274.f
-    float contentW = 1728.f - startX - 24.f; // 1430.f
-
     shiftCalculatedSysRev = 0;
     shiftCalculatedCashRev = 0;
     shiftCalculatedActualCash = 0;
@@ -526,107 +911,146 @@ void CinemaUIApp::setupShiftReportView() {
 
     adminShiftApproved = false;
     adminShowHistorySubView = false;
-    adminSelectedShiftIdx = 0;
+    adminSelectedShiftIdx = -1;
+    adminSelectedShiftId.clear();
+    adminShiftPickerOpen = false;
+    adminShiftPickerStatusFilter = 0;
+    adminShiftPickerScroll = 0;
+    adminShiftPickerHoveredIdx = -1;
+    shiftDataLoading = false;
+    shiftLoadError.clear();
+    shiftStatusBannerMsg.clear();
+    shiftStatusBannerIsError = false;
+    shiftActionInProgress = false;
+
+    auto setBanner = [this](const std::string& msg, bool isErr) {
+        shiftStatusBannerMsg = msg;
+        shiftStatusBannerIsError = isErr;
+        shiftStatusBannerClock.restart();
+    };
 
     // =========================================================================
-    // A. ADMIN SHIFT RECONCILIATION CONTROLS (media_1795197286781_0606a2d9.jpg)
+    // A. ADMIN SHIFT RECONCILIATION CONTROLS
     // =========================================================================
-    float admStartX = sidebarWidth + 18.f; // 268.f
-    float admContentW = 1728.f - admStartX - 18.f; // 1442.f
-
     btnAdminShiftRefresh = std::make_unique<RoundRectButton>(
-        "↻  Làm mới lịch chiếu",
-        sf::Vector2f(admStartX + admContentW - 252.f, 18.f),
-        sf::Vector2f(136.f, 38.f),
+        "Làm mới",
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(112.f, 40.f),
         ButtonStyle::Primary,
         8.f
     );
-    btnAdminShiftRefresh->setFontSize(11);
+    btnAdminShiftRefresh->setFontSize(Theme::scaleFont(14));
     btnAdminShiftRefresh->setCustomColors(
         sf::Color(2, 132, 199),
         sf::Color(3, 105, 161),
         sf::Color(7, 89, 133),
         sf::Color(148, 163, 184)
     );
-    btnAdminShiftRefresh->setOnClick([this]() {
+    btnAdminShiftRefresh->setOnClick([this, setBanner]() {
+        if (shiftActionInProgress) return;
+        shiftActionInProgress = true;
+        s_cachedAdminProfiles.clear();
         reloadShiftReportData();
         ActivityLog::ghiNhan(currentUserId, currentUserRole, "LAM_MOI_DOI_SOAT_CA", "Đồng bộ dữ liệu báo cáo kết ca & đối soát doanh thu từ SQLite");
-        if (confirmPopup) {
-            confirmPopup->show(
-                "ĐỒNG BỘ DỮ LIỆU ĐỐI SOÁT",
-                "Đã cập nhật mới nhất số liệu doanh thu vé, bắp nước (F&B), bảng đối soát phương thức thanh toán và kiểm kê két tiền từ SQLite!",
-                ButtonStyle::Primary,
-                "Hoàn tất",
-                ""
-            );
+        if (!shiftLoadError.empty()) {
+            setBanner(shiftLoadError, true);
+        } else {
+            setBanner("Đã đồng bộ dữ liệu đối soát mới nhất.", false);
         }
+        shiftActionInProgress = false;
     });
 
     btnAdminShiftExit = std::make_unique<RoundRectButton>(
-        "Đổi ca / Thoát",
-        sf::Vector2f(admStartX + admContentW - 108.f, 18.f),
-        sf::Vector2f(96.f, 38.f),
+        "Chọn ca (0)",
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(136.f, 40.f),
         ButtonStyle::Secondary,
         8.f
     );
-    btnAdminShiftExit->setFontSize(11);
+    btnAdminShiftExit->setFontSize(Theme::scaleFont(14));
     btnAdminShiftExit->setCustomColors(
-        sf::Color(254, 242, 242),
-        sf::Color(254, 226, 226),
-        sf::Color(254, 202, 202),
-        sf::Color(254, 202, 202)
+        sf::Color(248, 250, 252),
+        sf::Color(241, 245, 249),
+        sf::Color(226, 232, 240),
+        sf::Color(241, 245, 249)
     );
-    btnAdminShiftExit->setTextColor(sf::Color(220, 38, 38));
-    btnAdminShiftExit->setOnClick([this]() {
-        s_cachedAdminProfiles = loadAdminShiftProfilesFromDB();
-        const auto& profiles = getAdminShiftProfiles();
-        adminSelectedShiftIdx = (adminSelectedShiftIdx + 1) % static_cast<int>(profiles.size());
-        const auto& p = profiles[adminSelectedShiftIdx];
-        adminShiftApproved = (p.trangThai == "DaDuyet");
-        ActivityLog::ghiNhan(currentUserId, currentUserRole, "CHUYEN_CA_DOI_SOAT", "Chuyển sang đối soát ca " + p.maCa + " (" + p.tenCa + ") - Thu ngân: " + p.thuNgan);
-        if (confirmPopup) {
-            confirmPopup->show(
-                "ĐÃ CHUYỂN PHIÊN CA ĐỐI SOÁT",
-                "Đang hiển thị báo cáo kết ca & đối soát doanh thu từ SQLite:\n• Mã ca: " + p.maCa + " - " + p.tenCa + " (" + p.ngay + ")\n• Thu ngân: " + p.thuNgan + " (" + p.maNV + ")\n• Doanh thu HT: " + formatVnd(p.tongDoanhThu) + " | Thực tế: " + formatVnd(p.tienThucTe),
-                ButtonStyle::Primary,
-                "Đóng",
-                ""
-            );
+    btnAdminShiftExit->setTextColor(sf::Color(15, 23, 42), sf::Color(148, 163, 184));
+    btnAdminShiftExit->setOutline(1.f, sf::Color(203, 213, 225));
+    btnAdminShiftExit->setOnClick([this, setBanner]() {
+        if (shiftActionInProgress) return;
+        if (s_cachedAdminProfiles.empty()) {
+            setBanner("Chưa có ca trực nào trong hệ thống.", false);
+            return;
         }
+        if (adminNextCashierDropdown) adminNextCashierDropdown->setExpanded(false);
+        adminShiftPickerOpen = !adminShiftPickerOpen;
+        adminShiftPickerScroll = 0;
+        adminShiftPickerHoveredIdx = -1;
     });
 
+    btnAdminOpenShiftPicker = std::make_unique<RoundRectButton>(
+        "Mở danh sách ca",
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(220.f, 44.f),
+        ButtonStyle::Primary,
+        8.f
+    );
+    btnAdminOpenShiftPicker->setFontSize(Theme::scaleFont(14));
+    btnAdminOpenShiftPicker->setCustomColors(
+        sf::Color(2, 132, 199),
+        sf::Color(3, 105, 161),
+        sf::Color(7, 89, 133),
+        sf::Color(148, 163, 184)
+    );
+    btnAdminOpenShiftPicker->setTextColor(sf::Color::White);
+    btnAdminOpenShiftPicker->setOnClick([this, setBanner]() {
+        if (s_cachedAdminProfiles.empty()) {
+            setBanner("Chưa có ca trực nào trong hệ thống.", false);
+            return;
+        }
+        adminShiftPickerOpen = true;
+        adminShiftPickerScroll = 0;
+        adminShiftPickerHoveredIdx = -1;
+    });
+
+    inputAdminShiftSearch = std::make_unique<UIInputBox>(
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(260.f, 38.f),
+        "Tìm mã ca, thu ngân...",
+        Theme::scaleFont(13)
+    );
+    inputAdminShiftSearch->setCornerRadius(8.f);
+    inputAdminShiftSearch->setColors(
+        sf::Color::White,
+        sf::Color(203, 213, 225),
+        sf::Color(2, 132, 199),
+        sf::Color(15, 23, 42),
+        sf::Color(148, 163, 184)
+    );
+    inputAdminShiftSearch->setText("");
+
     btnAdminShiftHistory = std::make_unique<RoundRectButton>(
-        "Lịch sử giao dịch ca",
-        sf::Vector2f(admStartX + admContentW - 178.f, 87.f),
-        sf::Vector2f(162.f, 34.f),
+        "Lịch sử",
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(104.f, 40.f),
         ButtonStyle::Secondary,
         8.f
     );
-    btnAdminShiftHistory->setFontSize(11);
+    btnAdminShiftHistory->setFontSize(Theme::scaleFont(14));
     btnAdminShiftHistory->setCustomColors(
         sf::Color(240, 249, 255),
         sf::Color(224, 242, 254),
         sf::Color(186, 230, 253),
-        sf::Color(186, 230, 253)
+        sf::Color(241, 245, 249)
     );
-    btnAdminShiftHistory->setTextColor(sf::Color(2, 132, 199));
+    btnAdminShiftHistory->setTextColor(sf::Color(3, 105, 161), sf::Color(148, 163, 184));
+    btnAdminShiftHistory->setOutline(1.f, sf::Color(186, 230, 253));
     btnAdminShiftHistory->setOnClick([this]() {
         adminShowHistorySubView = !adminShowHistorySubView;
-        if (adminShowHistorySubView) {
-            btnAdminShiftHistory->setText("← Báo cáo kết ca");
-            btnAdminShiftHistory->setPosition(sf::Vector2f( sidebarWidth + 24.f + (1728.f - sidebarWidth - 48.f) - 438.f, 84.f ));
-            btnAdminShiftHistory->setSize(sf::Vector2f(160.f, 38.f));
-        } else {
-            float aStartX = sidebarWidth + 18.f;
-            float aContentW = 1728.f - aStartX - 18.f;
-            btnAdminShiftHistory->setText("Lịch sử giao dịch ca");
-            btnAdminShiftHistory->setPosition(sf::Vector2f(aStartX + aContentW - 178.f, 87.f));
-            btnAdminShiftHistory->setSize(sf::Vector2f(162.f, 34.f));
-        }
+        if (adminNextCashierDropdown) adminNextCashierDropdown->setExpanded(false);
+        sf::Vector2f vSz = window.getView().getSize();
+        syncShiftReportLayout(vSz.x > 0.f ? vSz.x : 1728.f, vSz.y > 0.f ? vSz.y : 972.f);
     });
-
-    // Right Bottom Card Controls: Next Cashier Dropdown, Manager PIN Input, Handover & Approve Buttons
-    float rColX = admStartX + 846.f + 14.f; // 1128.f
 
     std::vector<std::string> nextCashierOpts;
     for (const auto& u : staffUserList) {
@@ -634,56 +1058,105 @@ void CinemaUIApp::setupShiftReportView() {
             nextCashierOpts.push_back(u.hoTen + " (" + u.maNguoiDung + ")");
         }
     }
-    if (nextCashierOpts.empty()) {
-        nextCashierOpts = {
-            "Phạm Như Anh Thư (U002)",
-            "Lê Tuyết Nhi (U003)"
-        };
-    }
 
     adminNextCashierDropdown = std::make_unique<DropdownBox>(
-        sf::Vector2f(rColX + 18.f, 840.f),
-        sf::Vector2f(312.f, 34.f),
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(320.f, 44.f),
         nextCashierOpts,
-        0
+        nextCashierOpts.empty() ? -1 : 0
     );
-    adminNextCashierDropdown->setSelectedIndex(0);
+    adminNextCashierDropdown->setLightStyle(true);
+    adminNextCashierDropdown->setOpenUpward(true);
+    adminNextCashierDropdown->setFontSize(Theme::scaleFont(14));
+    adminNextCashierDropdown->setItemHeight(40.f);
+    adminNextCashierDropdown->setPlaceholder("Chọn nhân viên nhận ca...");
 
-    inputAdminManagerPin = std::make_unique<UIInputBox>(
-        sf::Vector2f(rColX + 342.f, 840.f),
-        sf::Vector2f(222.f, 34.f),
-        "Nhập mã PIN...",
-        13
+    inputAdminManagerPin = std::make_unique<PasswordField>(
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(320.f, 44.f),
+        "Nhập PIN quản lý...",
+        Theme::scaleFont(14)
     );
+    inputAdminManagerPin->setColors(
+        sf::Color(248, 250, 252),
+        sf::Color(203, 213, 225),
+        sf::Color(2, 132, 199),
+        sf::Color(15, 23, 42),
+        sf::Color(100, 116, 139)
+    );
+    inputAdminManagerPin->setCornerRadius(8.f);
+    inputAdminManagerPin->setRightInset(58.f);
     inputAdminManagerPin->setText("");
 
     btnAdminCashierHandover = std::make_unique<RoundRectButton>(
-        "THU NGÂN BÀN GIAO",
-        sf::Vector2f(rColX + 18.f, 892.f),
-        sf::Vector2f(266.f, 40.f),
+        "Xác nhận bàn giao",
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(240.f, 46.f),
         ButtonStyle::Secondary,
         8.f
     );
-    btnAdminCashierHandover->setFontSize(11);
+    btnAdminCashierHandover->setFontSize(Theme::scaleFont(14));
     btnAdminCashierHandover->setCustomColors(
         sf::Color(248, 250, 252),
         sf::Color(241, 245, 249),
         sf::Color(226, 232, 240),
-        sf::Color(203, 213, 225)
+        sf::Color(241, 245, 249)
     );
-    btnAdminCashierHandover->setTextColor(sf::Color(51, 65, 85));
-    btnAdminCashierHandover->setOnClick([this]() {
-        const auto& profiles = getAdminShiftProfiles();
-        const auto& p = profiles[adminSelectedShiftIdx % profiles.size()];
-        if (p.maCa == "CA00") return;
-        std::string nextStaff = adminNextCashierDropdown ? adminNextCashierDropdown->getSelectedValue() : "Phạm Như Anh Thư (U002)";
+    btnAdminCashierHandover->setTextColor(sf::Color(15, 23, 42), sf::Color(148, 163, 184));
+    btnAdminCashierHandover->setOutline(1.2f, sf::Color(203, 213, 225));
+    btnAdminCashierHandover->setOnClick([this, setBanner]() {
+        if (shiftActionInProgress) return;
+        if (adminSelectedShiftId.empty() || adminSelectedShiftIdx < 0 || adminSelectedShiftIdx >= static_cast<int>(s_cachedAdminProfiles.size())) {
+            setBanner("Vui lòng chọn ca trực trước khi bàn giao.", true);
+            return;
+        }
+        const auto& p = s_cachedAdminProfiles[adminSelectedShiftIdx];
 
-        // Invoke backend ShiftReport logic preserving the real shift record values
+        if (p.trangThai == "DaDuyet") {
+            setBanner("Ca " + p.maCa + " đã được duyệt, không thể bàn giao lại.", true);
+            return;
+        }
+        if (p.trangThai == "DangLam") {
+            setBanner("Ca " + p.maCa + " đang hoạt động. Cần thu ngân chốt ca trước khi bàn giao.", true);
+            return;
+        }
+        if (p.daKhoa) {
+            setBanner("Biên bản bàn giao ca " + p.maCa + " đã được khóa trước đó.", true);
+            return;
+        }
+
+        std::string nextStaff = adminNextCashierDropdown ? adminNextCashierDropdown->getSelectedValue() : "";
+        if (nextStaff.empty()) {
+            setBanner("Vui lòng chọn nhân viên nhận ca sau.", true);
+            return;
+        }
+
+        shiftActionInProgress = true;
+
         ShiftReport rep(p.maCa, p.maNV, p.thuNgan, p.ngay, p.gioBatDau, p.gioKetThuc, p.tongDoanhThu, p.tienThucTe, p.trangThai, p.daKhoa);
         rep.tinhChenhLech();
         rep.khoaBaoCao();
 
-        // Save handover receipt file with actual DB shift numbers
+        bool dbOk = false;
+        sqlite3* dbConn = nullptr;
+        if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK && dbConn) {
+            sqlite3_stmt* stmt = nullptr;
+            const char* updSql = "UPDATE shift_managements SET daKhoaBaoCao = 'true' WHERE maCa = ?;";
+            if (sqlite3_prepare_v2(dbConn, updSql, -1, &stmt, nullptr) == SQLITE_OK) {
+                sqlite3_bind_text(stmt, 1, p.maCa.c_str(), -1, SQLITE_TRANSIENT);
+                dbOk = (sqlite3_step(stmt) == SQLITE_DONE);
+                sqlite3_finalize(stmt);
+            }
+            sqlite3_close(dbConn);
+        }
+
+        if (!dbOk) {
+            shiftActionInProgress = false;
+            setBanner("Lỗi cập nhật trạng thái bàn giao vào CSDL.", true);
+            return;
+        }
+
+        bool fileOk = false;
         std::ofstream f("DATA/bien_ban_ban_giao_ca.txt");
         if (f.is_open()) {
             f << "=================================================================\n";
@@ -696,23 +1169,17 @@ void CinemaUIApp::setupShiftReportView() {
             f << "-----------------------------------------------------------------\n";
             f << "1. TỔNG DOANH THU CA (HT)          : " << formatVnd(p.tongDoanhThu) << " (" << p.tongLuotGD << " GD)\n";
             f << "   - Doanh thu vé xem phim         : " << formatVnd(p.doanhThuVe) << " (" << p.tongSoVe << " vé)\n";
-            f << "   - Doanh thu bắp nước (F&B)      : " << formatVnd(p.doanhThuFnb) << " (" << p.soComboMonLe << " combo/món)\n";
+            f << "   - Doanh thu bắp nước (F&B)      : " << formatVnd(p.doanhThuFnb) << " (" << p.soComboMonLe << " món)\n";
             f << "   - Voucher / Giảm giá            : -" << formatVnd(p.voucherGiamGia) << " (" << p.soLuotVoucher << " lượt)\n";
             f << "-----------------------------------------------------------------\n";
             f << "2. ĐỐI SOÁT PHƯƠNG THỨC THANH TOÁN :\n";
-            f << "   - Tiền mặt (Cash)               : " << formatDongShort(p.tienMatHT) << " | Thực tế: " << formatDongShort(p.tienMatThucTe) << " (Chênh lệch: " << formatDongShort(p.chenhLech) << ")\n";
-            f << "   - Quét mã QR                    : " << formatDongShort(p.quetQrHT) << " | Thực tế: " << formatDongShort(p.quetQrThucTe) << " (Khớp 0 đ)\n";
-            f << "   - Cà thẻ POS EDC                : " << formatDongShort(p.caThePosHT) << " | Thực tế: " << formatDongShort(p.caThePosThucTe) << " (Khớp 0 đ)\n";
+            f << "   - Tiền mặt : HT " << formatDongShort(p.tienMatHT) << " | Thực tế " << formatDongShort(p.tienMatThucTe) << " | Lệch " << formatDongShort(p.tienMatThucTe - p.tienMatHT) << "\n";
+            f << "   - Quét QR  : HT " << formatDongShort(p.quetQrHT) << " | Thực tế " << formatDongShort(p.quetQrThucTe) << " | Lệch " << formatDongShort(p.quetQrThucTe - p.quetQrHT) << "\n";
+            f << "   - Thẻ POS  : HT " << formatDongShort(p.caThePosHT) << " | Thực tế " << formatDongShort(p.caThePosThucTe) << " | Lệch " << formatDongShort(p.caThePosThucTe - p.caThePosHT) << "\n";
+            f << "   - Tổng chênh lệch               : " << formatDongShort(p.chenhLech) << "\n";
             f << "=================================================================\n";
             f.close();
-        }
-
-        // Only lock the report in shift_managements; do NOT overwrite hours, revenue, or actual cash
-        sqlite3* dbConn = nullptr;
-        if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
-            std::string updSql = "UPDATE shift_managements SET daKhoaBaoCao='true' WHERE maCa='" + p.maCa + "';";
-            sqlite3_exec(dbConn, updSql.c_str(), nullptr, nullptr, nullptr);
-            sqlite3_close(dbConn);
+            fileOk = true;
         }
 
         std::string curCa = p.maCa;
@@ -721,195 +1188,229 @@ void CinemaUIApp::setupShiftReportView() {
         reloadShiftReportData();
 
         ActivityLog::ghiNhan(currentUserId, currentUserRole, "BAN_GIAO_CA", "Thu ngân " + curThuNgan + " lập biên bản bàn giao ca " + curCa + " cho " + nextStaff);
+        setBanner(fileOk ? ("Đã khóa & bàn giao ca " + curCa + " cho " + nextStaff) : ("Đã khóa ca " + curCa + " nhưng không xuất được file biên bản."), !fileOk);
+
         if (confirmPopup) {
             confirmPopup->show(
-                "LẬP BIÊN BẢN BÀN GIAO THÀNH CÔNG",
-                "Đã khóa báo cáo ca " + curCa + " trong SQLite (giữ nguyên số liệu gốc) và xuất biên bản bàn giao:\n"
-                "• File: DATA/bien_ban_ban_giao_ca.txt\n"
-                "• Thu ngân bàn giao: " + curThuNgan + "\n"
-                "• Nhân viên nhận ca sau: " + nextStaff + "\n"
-                "• Tiền mặt thực tế bàn giao: " + formatDongShort(curTienMat),
+                "BÀN GIAO CA THÀNH CÔNG",
+                "Đã khóa báo cáo ca " + curCa + " và bàn giao cho " + nextStaff + ".\n"
+                "• Tiền mặt bàn giao: " + formatDongShort(curTienMat) + "\n"
+                + (fileOk ? "• Biên bản: DATA/bien_ban_ban_giao_ca.txt" : "• Cảnh báo: Không thể ghi file biên bản."),
                 ButtonStyle::Primary,
-                "Hoàn tất",
+                "Đóng",
                 ""
             );
         }
+        shiftActionInProgress = false;
     });
 
     btnAdminManagerApprove = std::make_unique<RoundRectButton>(
-        "DUYỆT CA",
-        sf::Vector2f(rColX + 298.f, 892.f),
-        sf::Vector2f(130.f, 40.f),
+        "Duyệt ca",
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(220.f, 46.f),
         ButtonStyle::Primary,
         8.f
     );
-    btnAdminManagerApprove->setFontSize(11);
+    btnAdminManagerApprove->setFontSize(Theme::scaleFont(14));
     btnAdminManagerApprove->setCustomColors(
         sf::Color(2, 132, 199),
         sf::Color(3, 105, 161),
         sf::Color(7, 89, 133),
-        sf::Color(148, 163, 184)
+        sf::Color(203, 213, 225)
     );
-    btnAdminManagerApprove->setOnClick([this]() {
-        std::string pin = inputAdminManagerPin ? inputAdminManagerPin->getText() : "";
-        if (pin.empty()) {
-            if (confirmPopup) {
-                confirmPopup->show(
-                    "YÊU CẦU MÃ PIN QUẢN LÝ",
-                    "Vui lòng nhập Mã PIN Quản lý trước khi xác nhận duyệt ca!",
-                    ButtonStyle::Danger,
-                    "Đóng",
-                    ""
-                );
-            }
+    btnAdminManagerApprove->setTextColor(sf::Color::White, sf::Color(100, 116, 139));
+    btnAdminManagerApprove->setOnClick([this, setBanner]() {
+        if (shiftActionInProgress) return;
+        if (currentUserRole != "Admin") {
+            setBanner("Chỉ Quản trị viên (Admin) mới có quyền duyệt ca.", true);
             return;
         }
-
-        // Authenticate Manager PIN against Admin credentials in DB or standard manager PIN "1234"
-        bool pinValid = (pin == "1234");
-        if (!pinValid) {
-            sqlite3* dbConn = nullptr;
-            if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
-                sqlite3_stmt* stmt = nullptr;
-                const char* qPin = "SELECT matKhau FROM users WHERE vaiTro='Admin' AND trangThai!='DaNghi';";
-                if (sqlite3_prepare_v2(dbConn, qPin, -1, &stmt, nullptr) == SQLITE_OK) {
-                    while (sqlite3_step(stmt) == SQLITE_ROW) {
-                        const char* pw = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-                        if (pw && pin == std::string(pw)) {
-                            pinValid = true;
-                            break;
-                        }
-                    }
-                    sqlite3_finalize(stmt);
-                }
-                sqlite3_close(dbConn);
-            }
-        }
-
-        if (!pinValid) {
-            if (confirmPopup) {
-                confirmPopup->show(
-                    "MÃ PIN KHÔNG CHÍNH XÁC",
-                    "Mã PIN Quản lý không đúng! Vui lòng kiểm tra lại Mã PIN Quản lý (hoặc mật khẩu Admin) trước khi duyệt ca.",
-                    ButtonStyle::Danger,
-                    "Đóng",
-                    ""
-                );
-            }
+        if (adminSelectedShiftId.empty() || adminSelectedShiftIdx < 0 || adminSelectedShiftIdx >= static_cast<int>(s_cachedAdminProfiles.size())) {
+            setBanner("Vui lòng chọn ca trực trước khi duyệt.", true);
             return;
         }
-
-        const auto& profiles = getAdminShiftProfiles();
-        if (profiles.empty()) return;
-        const auto& p = profiles[adminSelectedShiftIdx % profiles.size()];
-        if (p.maCa == "CA00") return;
+        const auto& p = s_cachedAdminProfiles[adminSelectedShiftIdx];
 
         if (p.trangThai == "DaDuyet") {
-            if (confirmPopup) {
-                confirmPopup->show(
-                    "CA TRỰC ĐÃ ĐƯỢC DUYỆT",
-                    "Ca trực " + p.maCa + " (" + p.ngay + ") đã ở trạng thái ĐÃ DUYỆT và khóa báo cáo!",
-                    ButtonStyle::Primary,
-                    "Đóng",
-                    ""
-                );
-            }
+            setBanner("Ca " + p.maCa + " đã được duyệt trước đó.", true);
+            return;
+        }
+        if (p.trangThai == "DangLam") {
+            setBanner("Ca " + p.maCa + " đang hoạt động, chưa thể duyệt.", true);
             return;
         }
 
-        std::string nextStaff = adminNextCashierDropdown ? adminNextCashierDropdown->getSelectedValue() : "Phạm Như Anh Thư (U002)";
+        std::string pin = inputAdminManagerPin ? inputAdminManagerPin->getText() : "";
+        std::string pinErr;
+        if (!verifyAdminManagerPin(pin, pinErr)) {
+            setBanner(pinErr, true);
+            return;
+        }
 
-        // Update only trangThai and daKhoaBaoCao for the selected shift p.maCa; never overwrite revenue/hours or other shift codes
+        shiftActionInProgress = true;
+
+        std::string nextStaff = adminNextCashierDropdown ? adminNextCashierDropdown->getSelectedValue() : "";
+        std::string auditTimeStr = getCurrentDateTimeStr();
+        std::string approverInfo = currentUserId + " (" + (currentUserName.empty() ? "Admin" : currentUserName) + ")";
+
+        bool dbOk = false;
         sqlite3* dbConn = nullptr;
-        if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
-            std::string updSql = "UPDATE shift_managements SET trangThai='DaDuyet', daKhoaBaoCao='true' WHERE maCa='" + p.maCa + "';";
-            sqlite3_exec(dbConn, updSql.c_str(), nullptr, nullptr, nullptr);
+        if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK && dbConn) {
+            sqlite3_exec(dbConn, "ALTER TABLE shift_managements ADD COLUMN nguoiDuyet TEXT;", nullptr, nullptr, nullptr);
+            sqlite3_exec(dbConn, "ALTER TABLE shift_managements ADD COLUMN thoiGianDuyet TEXT;", nullptr, nullptr, nullptr);
+            sqlite3_stmt* stmt = nullptr;
+            const char* updSql = "UPDATE shift_managements SET trangThai = 'DaDuyet', daKhoaBaoCao = 'true', nguoiDuyet = ?, thoiGianDuyet = ? WHERE maCa = ?;";
+            if (sqlite3_prepare_v2(dbConn, updSql, -1, &stmt, nullptr) == SQLITE_OK) {
+                sqlite3_bind_text(stmt, 1, approverInfo.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(stmt, 2, auditTimeStr.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(stmt, 3, p.maCa.c_str(), -1, SQLITE_TRANSIENT);
+                dbOk = (sqlite3_step(stmt) == SQLITE_DONE);
+                sqlite3_finalize(stmt);
+            }
             sqlite3_close(dbConn);
+        }
+
+        if (!dbOk) {
+            shiftActionInProgress = false;
+            setBanner("Lỗi lưu trạng thái duyệt ca vào CSDL.", true);
+            return;
         }
 
         if (inputAdminManagerPin) inputAdminManagerPin->setText("");
 
         std::string approvedCa = p.maCa;
-        std::string approvedTenCa = p.tenCa;
-        std::string approvedQuay = p.quay;
         long long approvedRev = p.tongDoanhThu;
         long long approvedDiff = p.chenhLech;
 
         reloadShiftReportData();
         adminShiftApproved = true;
 
-        ActivityLog::ghiNhan(currentUserId, currentUserRole, "DUYET_CA_TRUC", "Quản lý duyệt chốt ca & đối soát doanh thu " + approvedCa + " (" + formatVnd(approvedRev) + ")");
+        ActivityLog::ghiNhan(currentUserId, currentUserRole, "DUYET_CA_TRUC", "Quản lý [" + approverInfo + "] duyệt chốt ca & đối soát doanh thu " + approvedCa + " (" + formatVnd(approvedRev) + ") lúc " + auditTimeStr);
+        setBanner("Đã duyệt và khóa báo cáo ca " + approvedCa + ".", false);
 
         if (confirmPopup) {
             confirmPopup->show(
-                "QUẢN LÝ DUYỆT CA THÀNH CÔNG",
-                "Đã xác nhận duyệt kết ca & khóa báo cáo ca " + approvedCa + " trong SQLite!\n"
-                "• Ca trực: " + approvedTenCa + " (" + approvedQuay + ") - Mã ca: " + approvedCa + "\n"
-                "• Doanh thu hệ thống: " + formatVnd(approvedRev) + " (Chênh lệch: " + formatDongShort(approvedDiff) + ")\n"
-                "• Nhân viên nhận bàn giao ca sau: " + nextStaff,
+                "DUYỆT CA THÀNH CÔNG",
+                "Ca " + approvedCa + " đã được duyệt và khóa sổ.\n"
+                "• Doanh thu hệ thống: " + formatDongShort(approvedRev) + "\n"
+                "• Chênh lệch: " + formatDongShort(approvedDiff) +
+                (nextStaff.empty() ? "" : ("\n• Nhân viên nhận ca: " + nextStaff)),
                 ButtonStyle::Primary,
                 "Hoàn tất",
                 ""
             );
         }
+        shiftActionInProgress = false;
     });
 
     btnAdminManagerReject = std::make_unique<RoundRectButton>(
-        "TRẢ LẠI / TỪ CHỐI",
-        sf::Vector2f(rColX + 434.f, 892.f),
-        sf::Vector2f(130.f, 40.f),
+        "Từ chối",
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(170.f, 46.f),
         ButtonStyle::Danger,
         8.f
     );
-    btnAdminManagerReject->setFontSize(10);
-    btnAdminManagerReject->setOnClick([this]() {
-        const auto& profiles = getAdminShiftProfiles();
-        if (profiles.empty()) return;
-        const auto& p = profiles[adminSelectedShiftIdx % profiles.size()];
-        if (p.maCa == "CA00") return;
+    btnAdminManagerReject->setFontSize(Theme::scaleFont(14));
+    btnAdminManagerReject->setCustomColors(
+        sf::Color(220, 38, 38),
+        sf::Color(185, 28, 28),
+        sf::Color(153, 27, 27),
+        sf::Color(203, 213, 225)
+    );
+    btnAdminManagerReject->setTextColor(sf::Color::White, sf::Color(100, 116, 139));
+    btnAdminManagerReject->setOnClick([this, setBanner]() {
+        if (shiftActionInProgress) return;
+        if (currentUserRole != "Admin") {
+            setBanner("Chỉ Quản trị viên (Admin) mới có quyền từ chối ca.", true);
+            return;
+        }
+        if (adminSelectedShiftId.empty() || adminSelectedShiftIdx < 0 || adminSelectedShiftIdx >= static_cast<int>(s_cachedAdminProfiles.size())) {
+            setBanner("Vui lòng chọn ca trực trước khi từ chối.", true);
+            return;
+        }
+        const auto& p = s_cachedAdminProfiles[adminSelectedShiftIdx];
 
+        if (p.trangThai == "DaDuyet") {
+            setBanner("Ca " + p.maCa + " đã được duyệt, không thể từ chối.", true);
+            return;
+        }
+        if (p.trangThai == "YeuCauDieuChinh") {
+            setBanner("Ca " + p.maCa + " đã ở trạng thái yêu cầu điều chỉnh.", true);
+            return;
+        }
+        if (p.trangThai == "DangLam") {
+            setBanner("Ca " + p.maCa + " đang hoạt động, chưa thể từ chối.", true);
+            return;
+        }
+
+        std::string pin = inputAdminManagerPin ? inputAdminManagerPin->getText() : "";
+        std::string pinErr;
+        if (!verifyAdminManagerPin(pin, pinErr)) {
+            setBanner(pinErr, true);
+            return;
+        }
+
+        shiftActionInProgress = true;
+
+        bool dbOk = false;
         sqlite3* dbConn = nullptr;
-        if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
-            std::string sql = "UPDATE shift_managements SET trangThai='YeuCauDieuChinh', daKhoaBaoCao='false' WHERE maCa='" + p.maCa + "';";
-            sqlite3_exec(dbConn, sql.c_str(), nullptr, nullptr, nullptr);
+        if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK && dbConn) {
+            sqlite3_stmt* stmt = nullptr;
+            const char* sql = "UPDATE shift_managements SET trangThai = 'YeuCauDieuChinh', daKhoaBaoCao = 'false' WHERE maCa = ?;";
+            if (sqlite3_prepare_v2(dbConn, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+                sqlite3_bind_text(stmt, 1, p.maCa.c_str(), -1, SQLITE_TRANSIENT);
+                dbOk = (sqlite3_step(stmt) == SQLITE_DONE);
+                sqlite3_finalize(stmt);
+            }
             sqlite3_close(dbConn);
         }
 
+        if (!dbOk) {
+            shiftActionInProgress = false;
+            setBanner("Lỗi cập nhật trạng thái từ chối vào CSDL.", true);
+            return;
+        }
+
+        if (inputAdminManagerPin) inputAdminManagerPin->setText("");
+
+        std::string rejCa = p.maCa;
         adminShiftApproved = false;
         reloadShiftReportData();
 
-        ActivityLog::ghiNhan(currentUserId, currentUserRole, "TU_CHOI_CA", "Quản lý từ chối ca " + p.maCa + " và yêu cầu thu ngân kiểm đếm lại");
+        ActivityLog::ghiNhan(currentUserId, currentUserRole, "TU_CHOI_CA", "Quản lý từ chối ca " + rejCa + " và yêu cầu thu ngân kiểm đếm lại");
+        setBanner("Đã trả lại ca " + rejCa + " để thu ngân kiểm đếm lại.", false);
+
         if (confirmPopup) {
             confirmPopup->show(
-                "ĐÃ GỬI YÊU CẦU ĐIỀU CHỈNH",
-                "Ca trực " + p.maCa + " đã được chuyển về trạng thái 'YeuCauDieuChinh'.\n"
-                "Thu ngân có thể kiểm đếm lại két tiền và nộp lại báo cáo đối soát.",
+                "ĐÃ YÊU CẦU ĐIỀU CHỈNH",
+                "Ca " + rejCa + " đã chuyển sang trạng thái 'Từ chối / Cần điều chỉnh'.\nThu ngân có thể kiểm đếm lại và nộp lại báo cáo.",
                 ButtonStyle::Primary,
                 "Đóng",
                 ""
             );
         }
+        shiftActionInProgress = false;
     });
 
     // =========================================================================
-    // B. STAFF SHIFT REPORT & AUDIT CONTROLS (media_1795195645330_f67074fa.jpg)
+    // B. STAFF SHIFT REPORT & HISTORY SUBVIEW CONTROLS
     // =========================================================================
     btnShiftExportReport = std::make_unique<RoundRectButton>(
-        "Xuất biên bản ca",
-        sf::Vector2f(startX + contentW - 266.f, 84.f),
-        sf::Vector2f(152.f, 38.f),
+        "Xuất biên bản",
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(152.f, 40.f),
         ButtonStyle::Primary,
         8.f
     );
-    btnShiftExportReport->setFontSize(12);
+    btnShiftExportReport->setFontSize(Theme::scaleFont(14));
     btnShiftExportReport->setCustomColors(
-        sf::Color(14, 165, 233),
         sf::Color(2, 132, 199),
         sf::Color(3, 105, 161),
+        sf::Color(7, 89, 133),
         sf::Color(148, 163, 184)
     );
-    btnShiftExportReport->setOnClick([this]() {
-        std::string activeCashier = !currentUserName.empty() ? currentUserName : (currentUserId == "U002" ? "Phạm Như Anh Thư" : (currentUserId == "U001" ? "Lê Minh Tuấn" : "Nguyễn Văn A"));
+    btnShiftExportReport->setOnClick([this, setBanner]() {
+        std::string activeCashier = !currentUserName.empty() ? currentUserName : currentUserId;
         for (const auto& u : staffUserList) {
             if (u.maNguoiDung == currentUserId && !u.hoTen.empty()) {
                 activeCashier = u.hoTen;
@@ -919,15 +1420,13 @@ void CinemaUIApp::setupShiftReportView() {
 
         std::string safeCa = currentShiftId.empty() ? "CA_HIEN_TAI" : currentShiftId;
         std::string sDate = getTodayDateStr();
-        std::string cleanDate = "";
+        std::string cleanDate;
         for (char ch : sDate) if (ch != '/') cleanDate.push_back(ch);
         std::string sTime = getCurrentTimeStr();
-        std::string cleanTime = "";
+        std::string cleanTime;
         for (char ch : sTime) if (ch != ':') cleanTime.push_back(ch);
 
         std::string dynamicPath = "DATA/bien_ban_chot_ca_" + safeCa + "_" + cleanDate + "_" + cleanTime + ".txt";
-        std::ofstream f(dynamicPath);
-        std::ofstream fDef("DATA/bien_ban_chot_ca.txt");
         auto writeContent = [&](std::ostream& os) {
             os << "=========================================================\n";
             os << "           CINESTAR CINEMA & POS SYSTEM                  \n";
@@ -936,142 +1435,96 @@ void CinemaUIApp::setupShiftReportView() {
             os << "Mã ca làm việc          : " << safeCa << "\n";
             os << "Thu ngân phụ trách      : " << activeCashier << " (" << currentUserId << ")\n";
             os << "Quầy giao dịch          : " << (currentPosTerminal.empty() ? "Quầy POS 01" : currentPosTerminal) << "\n";
-            os << "Khung giờ trực thực tế  : " << (currentShiftStartTime.empty() ? "Bắt đầu ca" : currentShiftStartTime) << " - " << sTime << "\n";
+            os << "Khung giờ trực          : " << (currentShiftStartTime.empty() ? "--:--" : currentShiftStartTime) << " - " << sTime << "\n";
             os << "Ngày kết toán           : " << sDate << "\n";
-            os << "Thời gian kết xuất      : " << sTime << "\n";
             os << "---------------------------------------------------------\n";
-            os << "1. Doanh thu hệ thống POS ghi nhận : " << formatVnd(shiftCalculatedSysRev) << "\n";
-            os << "2. Tiền mặt kiểm đếm thực tế       : " << formatVnd(shiftCalculatedActualCash) << "\n";
-            os << "3. Chênh lệch kiểm quỹ             : " << formatVnd(shiftCalculatedDiff) << "\n";
-            os << "4. Trạng thái chốt ca              : " << (shiftIsClosed ? "ĐÃ KHÓA SỔ & CHỐT CA (Chờ duyệt)" : "ĐANG MỞ TRỰC (Chưa chốt)") << "\n";
+            os << "1. Doanh thu hệ thống POS : " << formatVnd(shiftCalculatedSysRev) << "\n";
+            os << "2. Doanh thu tiền mặt HT  : " << formatVnd(shiftCalculatedCashRev) << "\n";
+            os << "3. Tiền mặt thực tế       : " << formatVnd(shiftCalculatedActualCash) << "\n";
+            os << "4. Chênh lệch kiểm quỹ    : " << formatVnd(shiftCalculatedDiff) << "\n";
+            os << "5. Trạng thái             : " << (shiftIsClosed ? "Đã khóa sổ (Chờ duyệt)" : "Đang trực") << "\n";
             os << "---------------------------------------------------------\n";
         };
 
+        bool ok = false;
+        std::ofstream f(dynamicPath);
         if (f.is_open()) {
             writeContent(f);
             f.close();
+            ok = true;
         }
+        std::ofstream fDef("DATA/bien_ban_chot_ca.txt");
         if (fDef.is_open()) {
             writeContent(fDef);
             fDef.close();
         }
 
         ActivityLog::ghiNhan(currentUserId, currentUserRole, "XUAT_BIEN_BAN_CA", "Xuất biên bản ca trực " + safeCa + " ra " + dynamicPath);
-        if (confirmPopup) {
-            confirmPopup->show("XUẤT BIÊN BẢN THÀNH CÔNG", "Biên bản chốt ca & đối soát đã được lưu tại:\n• " + dynamicPath + "\n• DATA/bien_ban_chot_ca.txt", ButtonStyle::Primary, "Đóng", "");
-        }
+        setBanner(ok ? ("Đã xuất biên bản: " + dynamicPath) : "Không thể ghi file biên bản chốt ca.", !ok);
     });
 
     btnShiftRefresh = std::make_unique<RoundRectButton>(
-        "↻  Làm mới",
-        sf::Vector2f(startX + contentW - 104.f, 84.f),
-        sf::Vector2f(104.f, 38.f),
+        "Làm mới",
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(112.f, 40.f),
         ButtonStyle::Secondary,
         8.f
     );
-    btnShiftRefresh->setFontSize(12);
+    btnShiftRefresh->setFontSize(Theme::scaleFont(14));
     btnShiftRefresh->setCustomColors(
         sf::Color::White,
         sf::Color(248, 250, 252),
         sf::Color(241, 245, 249),
-        sf::Color(203, 213, 225)
+        sf::Color(241, 245, 249)
     );
-    btnShiftRefresh->setTextColor(sf::Color(30, 41, 59));
-    btnShiftRefresh->setOnClick([this]() {
+    btnShiftRefresh->setTextColor(sf::Color(15, 23, 42));
+    btnShiftRefresh->setOutline(1.f, sf::Color(203, 213, 225));
+    btnShiftRefresh->setOnClick([this, setBanner]() {
         reloadShiftReportData();
-        if (confirmPopup) {
-            confirmPopup->show("LÀM MỚI DỮ LIỆU", "Đã đồng bộ doanh thu POS và lịch sử các ca trực mới nhất từ hệ thống SQLite!", ButtonStyle::Primary, "Đóng", "");
-        }
+        setBanner(shiftLoadError.empty() ? "Đã làm mới dữ liệu ca trực." : shiftLoadError, !shiftLoadError.empty());
     });
 
-    float leftCardW = 436.f;
-    float topLeftCardY = 276.f;
-
     inputShiftActualCash = std::make_unique<UIInputBox>(
-        sf::Vector2f(startX + 20.f, topLeftCardY + 112.f),
-        sf::Vector2f(leftCardW - 40.f, 44.f),
-        "Nhập tổng tiền mặt thực tế...",
-        15
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(360.f, 44.f),
+        "Nhập tiền mặt thực tế...",
+        Theme::scaleFont(14)
     );
-    inputShiftActualCash->setText("222000");
+    inputShiftActualCash->setColors(
+        sf::Color(248, 250, 252),
+        sf::Color(203, 213, 225),
+        sf::Color(2, 132, 199),
+        sf::Color(15, 23, 42),
+        sf::Color(100, 116, 139)
+    );
+    inputShiftActualCash->setCornerRadius(8.f);
+    inputShiftActualCash->setRightInset(34.f);
+    inputShiftActualCash->setText("");
 
-    btnShiftCalculate = std::make_unique<RoundRectButton>(
-        "ĐỐI SOÁT QUỸ",
-        sf::Vector2f(startX + 20.f, topLeftCardY + 170.f),
-        sf::Vector2f(190.f, 44.f),
+    btnShiftOpenShift = std::make_unique<RoundRectButton>(
+        "Mở ca mới",
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(360.f, 46.f),
         ButtonStyle::Primary,
         8.f
     );
-    btnShiftCalculate->setFontSize(12);
-    btnShiftCalculate->setCustomColors(
-        sf::Color(14, 165, 233),
+    btnShiftOpenShift->setFontSize(Theme::scaleFont(15));
+    btnShiftOpenShift->setCustomColors(
         sf::Color(2, 132, 199),
         sf::Color(3, 105, 161),
-        sf::Color(148, 163, 184)
+        sf::Color(7, 89, 133),
+        sf::Color(203, 213, 225)
     );
-    btnShiftCalculate->setOnClick([this]() {
-        std::string raw = inputShiftActualCash ? inputShiftActualCash->getText() : "0";
-        std::string digits;
-        for (char ch : raw) {
-            if (ch >= '0' && ch <= '9') digits.push_back(ch);
-        }
-        try {
-            shiftCalculatedActualCash = digits.empty() ? 0 : std::stoll(digits);
-        } catch (...) {
-            shiftCalculatedActualCash = 0;
-        }
-
-        std::string activeCashier = !currentUserName.empty() ? currentUserName : (currentUserId == "U002" ? "Phạm Như Anh Thư" : (currentUserId == "U001" ? "Lê Minh Tuấn" : "Nguyễn Văn A"));
-        for (const auto& u : staffUserList) {
-            if (u.maNguoiDung == currentUserId && !u.hoTen.empty()) {
-                activeCashier = u.hoTen;
-                break;
-            }
-        }
-
-        shiftCalculatedDiff = shiftCalculatedActualCash - shiftCalculatedCashRev;
-    });
-
-    btnShiftCloseShift = std::make_unique<RoundRectButton>(
-        "KHÓA SỔ &\nCHỐT CA",
-        sf::Vector2f(startX + 224.f, topLeftCardY + 170.f),
-        sf::Vector2f(192.f, 44.f),
-        ButtonStyle::Success,
-        8.f
-    );
-    btnShiftCloseShift->setFontSize(11);
-    btnShiftCloseShift->setCustomColors(
-        sf::Color(5, 150, 105),
-        sf::Color(4, 120, 87),
-        sf::Color(6, 95, 70),
-        sf::Color(148, 163, 184)
-    );
-    btnShiftCloseShift->setOnClick([this]() {
-        if (shiftIsClosed) {
-            if (confirmPopup) {
-                confirmPopup->show(
-                    "CA TRỰC ĐÃ ĐƯỢC CHỐT",
-                    "Ca trực " + (currentShiftId.empty() ? "hiện tại" : currentShiftId) + " đã được khóa sổ & gửi duyệt trước đó!\nKhông thể chốt lặp lại ca này.",
-                    ButtonStyle::Primary,
-                    "Đóng",
-                    ""
-                );
-            }
+    btnShiftOpenShift->setOnClick([this, setBanner]() {
+        if (shiftActionInProgress) return;
+        if (currentUserRole != "Staff") return;
+        if (!currentShiftId.empty() && !shiftIsClosed) {
+            setBanner("Bạn đang có ca " + currentShiftId + " đang mở.", true);
             return;
         }
 
-        std::string raw = inputShiftActualCash ? inputShiftActualCash->getText() : "0";
-        std::string digits;
-        for (char ch : raw) {
-            if (ch >= '0' && ch <= '9') digits.push_back(ch);
-        }
-        try {
-            shiftCalculatedActualCash = digits.empty() ? 0 : std::stoll(digits);
-        } catch (...) {
-            shiftCalculatedActualCash = 0;
-        }
-
-        std::string activeCashier = !currentUserName.empty() ? currentUserName : (currentUserId == "U002" ? "Phạm Như Anh Thư" : (currentUserId == "U001" ? "Lê Minh Tuấn" : "Nguyễn Văn A"));
+        shiftActionInProgress = true;
+        std::string activeCashier = !currentUserName.empty() ? currentUserName : currentUserId;
         for (const auto& u : staffUserList) {
             if (u.maNguoiDung == currentUserId && !u.hoTen.empty()) {
                 activeCashier = u.hoTen;
@@ -1079,16 +1532,31 @@ void CinemaUIApp::setupShiftReportView() {
             }
         }
 
-        shiftCalculatedDiff = shiftCalculatedActualCash - shiftCalculatedCashRev;
+        std::string newShiftId;
+        std::string nowDate = getTodayDateStr();
+        std::string nowTime = getCurrentTimeStr();
+        bool dbOk = false;
 
         sqlite3* dbConn = nullptr;
-        if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
-            if (currentShiftId.empty()) {
-                int maxCa = 8;
-                sqlite3_stmt* stmt = nullptr;
-                if (sqlite3_prepare_v2(dbConn, "SELECT maCa FROM shift_managements;", -1, &stmt, nullptr) == SQLITE_OK) {
-                    while (sqlite3_step(stmt) == SQLITE_ROW) {
-                        const char* t = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK && dbConn) {
+            sqlite3_exec(dbConn, "CREATE INDEX IF NOT EXISTS idx_shift_managements_staff_status ON shift_managements(maNhanVien, trangThai);", nullptr, nullptr, nullptr);
+
+            // Re-check no open shift exists concurrently
+            bool alreadyOpen = false;
+            sqlite3_stmt* chk = nullptr;
+            const char* qChk = "SELECT maCa FROM shift_managements WHERE maNhanVien = ? AND trangThai = 'DangLam' AND COALESCE(daKhoaBaoCao, 'false') != 'true' LIMIT 1;";
+            if (sqlite3_prepare_v2(dbConn, qChk, -1, &chk, nullptr) == SQLITE_OK) {
+                sqlite3_bind_text(chk, 1, currentUserId.c_str(), -1, SQLITE_TRANSIENT);
+                if (sqlite3_step(chk) == SQLITE_ROW) alreadyOpen = true;
+                sqlite3_finalize(chk);
+            }
+
+            if (!alreadyOpen) {
+                int maxCa = 0;
+                sqlite3_stmt* stmtM = nullptr;
+                if (sqlite3_prepare_v2(dbConn, "SELECT maCa FROM shift_managements;", -1, &stmtM, nullptr) == SQLITE_OK) {
+                    while (sqlite3_step(stmtM) == SQLITE_ROW) {
+                        const char* t = reinterpret_cast<const char*>(sqlite3_column_text(stmtM, 0));
                         if (t && std::string(t).rfind("CA", 0) == 0) {
                             try {
                                 int v = std::stoi(std::string(t).substr(2));
@@ -1096,120 +1564,245 @@ void CinemaUIApp::setupShiftReportView() {
                             } catch (...) {}
                         }
                     }
-                    sqlite3_finalize(stmt);
+                    sqlite3_finalize(stmtM);
                 }
-                char caId[32];
-                std::snprintf(caId, sizeof(caId), "CA%02d", maxCa + 1);
-                currentShiftId = caId;
-            }
+                char caBuf[32];
+                std::snprintf(caBuf, sizeof(caBuf), "CA%02d", maxCa + 1);
+                newShiftId = caBuf;
 
-            std::time_t tNow = std::time(nullptr);
-            char timeBuf[16];
-            std::strftime(timeBuf, sizeof(timeBuf), "%H:%M:%S", std::localtime(&tNow));
-
-            std::string realStart = currentShiftStartTime.empty() ? "07:00" : currentShiftStartTime;
-
-            // Check if shift record already exists
-            bool exists = false;
-            sqlite3_stmt* chkStmt = nullptr;
-            std::string qChk = "SELECT maCa FROM shift_managements WHERE maCa = '" + currentShiftId + "';";
-            if (sqlite3_prepare_v2(dbConn, qChk.c_str(), -1, &chkStmt, nullptr) == SQLITE_OK) {
-                if (sqlite3_step(chkStmt) == SQLITE_ROW) exists = true;
-                sqlite3_finalize(chkStmt);
-            }
-
-            if (exists) {
-                std::string qUpd = "UPDATE shift_managements SET gioKetThuc = '" + std::string(timeBuf) + "', "
-                                   "doanhThuHeThong = '" + std::to_string(shiftCalculatedSysRev) + "', "
-                                   "tienThucTe = '" + std::to_string(shiftCalculatedActualCash) + "', "
-                                   "chenhLech = '" + std::to_string(shiftCalculatedDiff) + "', "
-                                   "trangThai = 'ChoDuyet', daKhoaBaoCao = 'true' "
-                                   "WHERE maCa = '" + currentShiftId + "';";
-                sqlite3_exec(dbConn, qUpd.c_str(), nullptr, nullptr, nullptr);
-            } else {
-                std::string qInsert = "INSERT INTO shift_managements (maCa, maNhanVien, tenNhanVien, ngayLam, gioBatDau, gioKetThuc, doanhThuHeThong, tienThucTe, chenhLech, trangThai, daKhoaBaoCao) VALUES ('"
-                    + currentShiftId + "', '"
-                    + currentUserId + "', '"
-                    + activeCashier + "', '"
-                    + getTodayDateStr() + "', '"
-                    + realStart + "', '"
-                    + std::string(timeBuf) + "', '"
-                    + std::to_string(shiftCalculatedSysRev) + "', '"
-                    + std::to_string(shiftCalculatedActualCash) + "', '"
-                    + std::to_string(shiftCalculatedDiff) + "', 'ChoDuyet', 'true');";
-                sqlite3_exec(dbConn, qInsert.c_str(), nullptr, nullptr, nullptr);
+                sqlite3_stmt* ins = nullptr;
+                const char* qIns =
+                    "INSERT INTO shift_managements (maCa, maNhanVien, tenNhanVien, ngayLam, gioBatDau, gioKetThuc, doanhThuHeThong, tienThucTe, chenhLech, trangThai, daKhoaBaoCao) "
+                    "VALUES (?, ?, ?, ?, ?, 'Đang trực', '0', '0', '0', 'DangLam', 'false');";
+                if (sqlite3_prepare_v2(dbConn, qIns, -1, &ins, nullptr) == SQLITE_OK) {
+                    sqlite3_bind_text(ins, 1, newShiftId.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_text(ins, 2, currentUserId.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_text(ins, 3, activeCashier.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_text(ins, 4, nowDate.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_text(ins, 5, nowTime.c_str(), -1, SQLITE_TRANSIENT);
+                    dbOk = (sqlite3_step(ins) == SQLITE_DONE);
+                    sqlite3_finalize(ins);
+                }
             }
             sqlite3_close(dbConn);
-
-            shiftIsClosed = true;
-            ActivityLog::ghiNhan(currentUserId, currentUserRole, "CHOT_CA_TRUC", "Khóa sổ ca trực " + currentShiftId + " - Doanh thu: " + formatVnd(shiftCalculatedSysRev));
-
-            if (confirmPopup) {
-                confirmPopup->show("KHÓA SỔ & CHỐT CA THÀNH CÔNG",
-                    "Ca trực " + currentShiftId + " đã được khóa sổ và lưu vào bảng shift_managements (Trạng thái: ChoDuyet)!\n"
-                    "• Doanh thu hệ thống POS: " + formatVnd(shiftCalculatedSysRev) + "\n"
-                    "• Tiền mặt kiểm đếm thực tế: " + formatVnd(shiftCalculatedActualCash) + "\n"
-                    "• Chênh lệch đối soát: " + formatVnd(shiftCalculatedDiff),
-                    ButtonStyle::Primary, "Hoàn tất", "");
-            }
         }
+
+        if (!dbOk) {
+            shiftActionInProgress = false;
+            reloadShiftReportData();
+            setBanner("Không thể mở ca mới. Vui lòng thử lại.", true);
+            return;
+        }
+
+        currentPosTerminal = "Quầy POS 01";
+        ActivityLog::ghiNhan(currentUserId, currentUserRole, "MO_CA_TRUC", "Mở ca trực mới " + newShiftId + " lúc " + nowTime + " ngày " + nowDate);
+        reloadShiftReportData();
+        setBanner("Đã mở ca " + newShiftId + " lúc " + nowTime.substr(0, 5) + ".", false);
+        shiftActionInProgress = false;
     });
 
-    float rightPanelX = startX + 456.f;
-    float rightPanelW = contentW - 456.f;
+    btnShiftCalculate = std::make_unique<RoundRectButton>(
+        "Đối soát quỹ",
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(180.f, 44.f),
+        ButtonStyle::Primary,
+        8.f
+    );
+    btnShiftCalculate->setFontSize(Theme::scaleFont(14));
+    btnShiftCalculate->setCustomColors(
+        sf::Color(2, 132, 199),
+        sf::Color(3, 105, 161),
+        sf::Color(7, 89, 133),
+        sf::Color(203, 213, 225)
+    );
+    btnShiftCalculate->setOnClick([this, setBanner]() {
+        if (currentShiftId.empty() || shiftIsClosed) {
+            setBanner("Chưa có ca đang mở để đối soát.", true);
+            return;
+        }
+        std::string raw = inputShiftActualCash ? inputShiftActualCash->getText() : "";
+        long long parsedCash = 0;
+        std::string err;
+        if (!parseCashInputStrict(raw, parsedCash, err)) {
+            setBanner(err, true);
+            return;
+        }
+        shiftCalculatedActualCash = parsedCash;
+        shiftCalculatedDiff = shiftCalculatedActualCash - shiftCalculatedCashRev;
+        setBanner("Chênh lệch = " + formatSignedDong(shiftCalculatedDiff), shiftCalculatedDiff != 0);
+    });
+
+    btnShiftCloseShift = std::make_unique<RoundRectButton>(
+        "Khóa sổ & Chốt ca",
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(180.f, 44.f),
+        ButtonStyle::Success,
+        8.f
+    );
+    btnShiftCloseShift->setFontSize(Theme::scaleFont(14));
+    btnShiftCloseShift->setCustomColors(
+        sf::Color(5, 150, 105),
+        sf::Color(4, 120, 87),
+        sf::Color(6, 95, 70),
+        sf::Color(203, 213, 225)
+    );
+    btnShiftCloseShift->setOnClick([this, setBanner]() {
+        if (shiftActionInProgress) return;
+        if (currentShiftId.empty() || shiftIsClosed) {
+            setBanner("Chưa có ca trực đang mở để khóa sổ.", true);
+            return;
+        }
+
+        std::string raw = inputShiftActualCash ? inputShiftActualCash->getText() : "";
+        long long parsedCash = 0;
+        std::string err;
+        if (!parseCashInputStrict(raw, parsedCash, err)) {
+            setBanner(err, true);
+            return;
+        }
+
+        shiftActionInProgress = true;
+        shiftCalculatedActualCash = parsedCash;
+        shiftCalculatedDiff = shiftCalculatedActualCash - shiftCalculatedCashRev;
+        long long nonCashRev = std::max(0LL, shiftCalculatedSysRev - shiftCalculatedCashRev);
+        long long totalActualReceived = shiftCalculatedActualCash + nonCashRev;
+        std::string closedShiftId = currentShiftId;
+        long long closedSysRev = shiftCalculatedSysRev;
+        long long closedActualCash = shiftCalculatedActualCash;
+        long long closedDiff = shiftCalculatedDiff;
+
+        bool dbOk = false;
+        sqlite3* dbConn = nullptr;
+        if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK && dbConn) {
+            std::string nowTimeStr = getCurrentTimeStr();
+            std::string sysStr = std::to_string(closedSysRev);
+            std::string actStr = std::to_string(totalActualReceived);
+            std::string diffStr = std::to_string(closedDiff);
+
+            sqlite3_stmt* uStmt = nullptr;
+            const char* qUpd =
+                "UPDATE shift_managements "
+                "SET gioKetThuc = ?, doanhThuHeThong = ?, tienThucTe = ?, chenhLech = ?, trangThai = 'ChoDuyet', daKhoaBaoCao = 'true' "
+                "WHERE maCa = ? AND maNhanVien = ? AND trangThai = 'DangLam';";
+            if (sqlite3_prepare_v2(dbConn, qUpd, -1, &uStmt, nullptr) == SQLITE_OK) {
+                sqlite3_bind_text(uStmt, 1, nowTimeStr.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(uStmt, 2, sysStr.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(uStmt, 3, actStr.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(uStmt, 4, diffStr.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(uStmt, 5, closedShiftId.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(uStmt, 6, currentUserId.c_str(), -1, SQLITE_TRANSIENT);
+                dbOk = (sqlite3_step(uStmt) == SQLITE_DONE && sqlite3_changes(dbConn) > 0);
+                sqlite3_finalize(uStmt);
+            }
+            sqlite3_close(dbConn);
+        }
+
+        if (!dbOk) {
+            shiftActionInProgress = false;
+            setBanner("Lỗi lưu kết quả chốt ca vào CSDL.", true);
+            return;
+        }
+
+        currentShiftId.clear();
+        currentShiftDate.clear();
+        currentShiftStartTime.clear();
+        shiftIsClosed = true;
+        ActivityLog::ghiNhan(currentUserId, currentUserRole, "CHOT_CA_TRUC", "Khóa sổ ca trực " + closedShiftId + " - Doanh thu: " + formatDongShort(closedSysRev));
+        reloadShiftReportData();
+        setBanner("Đã khóa sổ và gửi duyệt ca " + closedShiftId + ".", false);
+
+        if (confirmPopup) {
+            confirmPopup->show(
+                "CHỐT CA THÀNH CÔNG",
+                "Ca " + closedShiftId + " đã khóa sổ và gửi quản lý duyệt.\n"
+                "• Doanh thu hệ thống: " + formatDongShort(closedSysRev) + "\n"
+                "• Tiền mặt thực tế: " + formatDongShort(closedActualCash) + "\n"
+                "• Chênh lệch quỹ: " + formatSignedDong(closedDiff),
+                ButtonStyle::Primary,
+                "Hoàn tất",
+                ""
+            );
+        }
+        shiftActionInProgress = false;
+    });
 
     btnShiftPrevPage = std::make_unique<RoundRectButton>(
         "Trước",
-        sf::Vector2f(rightPanelX + rightPanelW - 156.f, 650.f),
-        sf::Vector2f(52.f, 26.f),
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(62.f, 32.f),
         ButtonStyle::Secondary,
-        5.f
+        6.f
     );
-    btnShiftPrevPage->setFontSize(10);
+    btnShiftPrevPage->setFontSize(Theme::scaleFont(13));
     btnShiftPrevPage->setCustomColors(
-        sf::Color(248, 250, 252),
+        sf::Color::White,
         sf::Color(241, 245, 249),
         sf::Color(226, 232, 240),
         sf::Color(248, 250, 252)
     );
-    btnShiftPrevPage->setTextColor(sf::Color(148, 163, 184));
+    btnShiftPrevPage->setTextColor(sf::Color(30, 41, 59), sf::Color(148, 163, 184));
+    btnShiftPrevPage->setOutline(1.f, sf::Color(203, 213, 225));
     btnShiftPrevPage->setOnClick([this]() {
         if (shiftCurrentPage > 0) shiftCurrentPage--;
     });
 
     btnShiftNextPage = std::make_unique<RoundRectButton>(
         "Sau",
-        sf::Vector2f(rightPanelX + rightPanelW - 66.f, 650.f),
-        sf::Vector2f(46.f, 26.f),
+        sf::Vector2f(0.f, 0.f),
+        sf::Vector2f(56.f, 32.f),
         ButtonStyle::Secondary,
-        5.f
+        6.f
     );
-    btnShiftNextPage->setFontSize(10);
+    btnShiftNextPage->setFontSize(Theme::scaleFont(13));
     btnShiftNextPage->setCustomColors(
-        sf::Color(248, 250, 252),
+        sf::Color::White,
         sf::Color(241, 245, 249),
         sf::Color(226, 232, 240),
         sf::Color(248, 250, 252)
     );
-    btnShiftNextPage->setTextColor(sf::Color(148, 163, 184));
+    btnShiftNextPage->setTextColor(sf::Color(30, 41, 59), sf::Color(148, 163, 184));
+    btnShiftNextPage->setOutline(1.f, sf::Color(203, 213, 225));
     btnShiftNextPage->setOnClick([this]() {
         shiftCurrentPage++;
     });
 
+    syncShiftReportLayout(1728.f, 972.f);
     reloadShiftReportData();
 }
 
 void CinemaUIApp::reloadShiftReportData() {
-    // 1. Refresh Admin shift profiles from shift_managements + invoices/tickets/F&B in SQLite
-    s_cachedAdminProfiles = loadAdminShiftProfilesFromDB();
-    if (adminSelectedShiftIdx < 0 || adminSelectedShiftIdx >= static_cast<int>(s_cachedAdminProfiles.size())) {
-        adminSelectedShiftIdx = 0;
-    }
-    if (!s_cachedAdminProfiles.empty()) {
-        adminShiftApproved = (s_cachedAdminProfiles[adminSelectedShiftIdx].trangThai == "DaDuyet");
+    shiftDataLoading = true;
+    shiftLoadError.clear();
+
+    // 1. Refresh Admin shift profiles & history from SQLite
+    std::string dbErr;
+    s_cachedAdminProfiles = loadAdminShiftProfilesFromDB(dbErr);
+    if (!dbErr.empty()) {
+        shiftLoadError = dbErr;
     }
 
-    // Also refresh next cashier dropdown with real staff from staffUserList
+    if (s_cachedAdminProfiles.empty() || adminSelectedShiftId.empty()) {
+        adminSelectedShiftIdx = -1;
+        adminShiftApproved = false;
+    } else {
+        int foundIdx = -1;
+        for (size_t i = 0; i < s_cachedAdminProfiles.size(); ++i) {
+            if (s_cachedAdminProfiles[i].maCa == adminSelectedShiftId) {
+                foundIdx = static_cast<int>(i);
+                break;
+            }
+        }
+        if (foundIdx < 0) {
+            adminSelectedShiftId.clear();
+            adminSelectedShiftIdx = -1;
+            adminShiftApproved = false;
+        } else {
+            adminSelectedShiftIdx = foundIdx;
+            adminShiftApproved = (s_cachedAdminProfiles[adminSelectedShiftIdx].trangThai == "DaDuyet");
+        }
+    }
+
+    // Refresh next cashier dropdown with real active staff
     if (adminNextCashierDropdown && !staffUserList.empty()) {
         std::vector<std::string> nextCashierOpts;
         for (const auto& u : staffUserList) {
@@ -1224,1230 +1817,1228 @@ void CinemaUIApp::reloadShiftReportData() {
         }
     }
 
-    // 2. Identify active shift for current staff and calculate shift revenue directly by maCa
-    sqlite3* dbConn = nullptr;
+    // 2. Identify strictly OPEN (DangLam) shift for logged-in Staff & load Staff-scoped history
+    s_cachedStaffHistoryRecords.clear();
+    if (currentUserRole == "Staff" && !currentUserId.empty()) {
+        std::string staffHistErr;
+        s_cachedStaffHistoryRecords = loadStaffShiftHistoryFromDB(currentUserId, staffHistErr);
+        if (!staffHistErr.empty() && shiftLoadError.empty()) {
+            shiftLoadError = staffHistErr;
+        }
+    }
+
+    currentShiftId.clear();
+    currentShiftDate.clear();
+    currentShiftStartTime.clear();
+    shiftIsClosed = true;
+
     long long shiftTotalRev = 0;
     long long shiftCashRev = 0;
 
-    std::string activeStaffId = (!currentUserId.empty() && currentUserRole == "Staff") ? currentUserId : "U002";
-    std::string activeCashier = !currentUserName.empty() ? currentUserName : (currentUserId == "U002" ? "Phạm Như Anh Thư" : (currentUserId == "U001" ? "Lê Minh Tuấn" : "Nguyễn Văn A"));
-    for (const auto& u : staffUserList) {
-        if (u.maNguoiDung == currentUserId && !u.hoTen.empty()) {
-            activeCashier = u.hoTen;
-            break;
-        }
-    }
-    std::string todayNorm = DateFormat::normalizeDate(getTodayDateStr());
-
-    if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
-        if (currentShiftId.empty()) {
+    if (currentUserRole == "Staff" && !currentUserId.empty()) {
+        sqlite3* dbConn = nullptr;
+        if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK && dbConn) {
             sqlite3_stmt* shCheck = nullptr;
-            std::string qSh = "SELECT maCa, gioBatDau, trangThai, daKhoaBaoCao FROM shift_managements WHERE maNhanVien = '" + activeStaffId + "' AND (trangThai = 'DangLam' OR trangThai = 'ChoDuyet' OR trangThai = 'YeuCauDieuChinh') ORDER BY maCa DESC LIMIT 1;";
-            if (sqlite3_prepare_v2(dbConn, qSh.c_str(), -1, &shCheck, nullptr) == SQLITE_OK) {
+            const char* qSh =
+                "SELECT maCa, ngayLam, gioBatDau FROM shift_managements "
+                "WHERE maNhanVien = ? AND trangThai = 'DangLam' AND COALESCE(daKhoaBaoCao, 'false') != 'true' "
+                "ORDER BY maCa DESC LIMIT 1;";
+            if (sqlite3_prepare_v2(dbConn, qSh, -1, &shCheck, nullptr) == SQLITE_OK) {
+                sqlite3_bind_text(shCheck, 1, currentUserId.c_str(), -1, SQLITE_TRANSIENT);
                 if (sqlite3_step(shCheck) == SQLITE_ROW) {
                     const char* cCa = reinterpret_cast<const char*>(sqlite3_column_text(shCheck, 0));
-                    const char* cStart = reinterpret_cast<const char*>(sqlite3_column_text(shCheck, 1));
-                    const char* cSt = reinterpret_cast<const char*>(sqlite3_column_text(shCheck, 2));
-                    const char* cLock = reinterpret_cast<const char*>(sqlite3_column_text(shCheck, 3));
+                    const char* cDate = reinterpret_cast<const char*>(sqlite3_column_text(shCheck, 1));
+                    const char* cStart = reinterpret_cast<const char*>(sqlite3_column_text(shCheck, 2));
                     if (cCa) currentShiftId = cCa;
+                    if (cDate) currentShiftDate = DateFormat::normalizeDate(cDate);
                     if (cStart) currentShiftStartTime = cStart;
-                    std::string stStr = cSt ? cSt : "";
-                    std::string lockStr = cLock ? cLock : "";
-                    if (stStr == "ChoDuyet" || stStr == "DaDuyet" || lockStr == "true") {
-                        shiftIsClosed = true;
-                    } else {
-                        shiftIsClosed = false;
-                    }
+                    shiftIsClosed = false;
                 }
                 sqlite3_finalize(shCheck);
             }
-        }
 
-        if (currentShiftId.empty()) {
-            int maxCa = 8;
-            sqlite3_stmt* stmtM = nullptr;
-            if (sqlite3_prepare_v2(dbConn, "SELECT maCa FROM shift_managements;", -1, &stmtM, nullptr) == SQLITE_OK) {
-                while (sqlite3_step(stmtM) == SQLITE_ROW) {
-                    const char* t = reinterpret_cast<const char*>(sqlite3_column_text(stmtM, 0));
-                    if (t && std::string(t).rfind("CA", 0) == 0) {
-                        try {
-                            int v = std::stoi(std::string(t).substr(2));
-                            if (v > maxCa) maxCa = v;
-                        } catch (...) {}
+            if (!currentShiftId.empty()) {
+                sqlite3_stmt* stmt = nullptr;
+                const char* qInv =
+                    "SELECT maNhanVien, thoiGianLap, CAST(tongTien AS INTEGER), hinhThucThanhToan, maCa "
+                    "FROM invoices WHERE trangThaiThanhToan != 'DaHuy';";
+                if (sqlite3_prepare_v2(dbConn, qInv, -1, &stmt, nullptr) == SQLITE_OK) {
+                    while (sqlite3_step(stmt) == SQLITE_ROW) {
+                        const char* cNv = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+                        const char* cDt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+                        long long amt = sqlite3_column_int64(stmt, 2);
+                        const char* cMethod = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+                        const char* cCa = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+
+                        std::string invCa = cCa ? cCa : "";
+                        bool match = false;
+                        if (!invCa.empty()) {
+                            match = (invCa == currentShiftId);
+                        } else {
+                            std::string invNv = cNv ? cNv : "";
+                            if (staffIdMatches(invNv, currentUserId)) {
+                                std::string dtFull = cDt ? cDt : "";
+                                std::string invDate = dtFull;
+                                std::string invTime = "12:00:00";
+                                size_t sp = dtFull.find(' ');
+                                if (sp != std::string::npos) {
+                                    invDate = dtFull.substr(0, sp);
+                                    invTime = dtFull.substr(sp + 1);
+                                }
+                                int invSec = parseTimeSeconds(invTime, 0);
+                                int startSec = parseTimeSeconds(currentShiftStartTime, 0);
+                                if (!currentShiftDate.empty() && DateFormat::normalizeDate(invDate) == currentShiftDate && invSec >= startSec) {
+                                    match = true;
+                                }
+                            }
+                        }
+                        if (!match) continue;
+
+                        shiftTotalRev += amt;
+                        std::string method = cMethod ? cMethod : "";
+                        if (method == "TienMat" || method == "CASH") {
+                            shiftCashRev += amt;
+                        }
                     }
-                }
-                sqlite3_finalize(stmtM);
-            }
-            char caBuf[32];
-            std::snprintf(caBuf, sizeof(caBuf), "CA%02d", maxCa + 1);
-            currentShiftId = caBuf;
-            currentShiftStartTime = getCurrentTimeStr();
-            currentPosTerminal = "Quầy POS 01";
-            shiftIsClosed = false;
-
-            std::string qInit = "INSERT INTO shift_managements (maCa, maNhanVien, tenNhanVien, ngayLam, gioBatDau, gioKetThuc, doanhThuHeThong, tienThucTe, chenhLech, trangThai, daKhoaBaoCao) VALUES ('"
-                + currentShiftId + "', '" + activeStaffId + "', '" + activeCashier + "', '" + getTodayDateStr() + "', '" + currentShiftStartTime + "', 'Đang trực', '0', '0', '0', 'DangLam', 'false');";
-            sqlite3_exec(dbConn, qInit.c_str(), nullptr, nullptr, nullptr);
-        }
-
-        // Sum invoices belonging to currentShiftId (including across midnight)
-        sqlite3_stmt* stmt = nullptr;
-        const char* qInv = "SELECT maNhanVien, thoiGianLap, CAST(tongTien AS INTEGER), hinhThucThanhToan, maCa "
-                           "FROM invoices WHERE trangThaiThanhToan != 'DaHuy';";
-        if (sqlite3_prepare_v2(dbConn, qInv, -1, &stmt, nullptr) == SQLITE_OK) {
-            while (sqlite3_step(stmt) == SQLITE_ROW) {
-                const char* cNv = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-                const char* cDt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-                long long amt = sqlite3_column_int64(stmt, 2);
-                const char* cMethod = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
-                const char* cCa = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
-
-                std::string invCa = cCa ? cCa : "";
-                bool match = false;
-                if (!invCa.empty() && !currentShiftId.empty()) {
-                    match = (invCa == currentShiftId);
-                } else {
-                    std::string invNv = cNv ? cNv : "";
-                    if (staffIdMatches(invNv, activeStaffId)) {
-                        std::string dtFull = cDt ? cDt : "";
-                        std::string invDate = dtFull;
-                        size_t sp = dtFull.find(' ');
-                        if (sp != std::string::npos) invDate = dtFull.substr(0, sp);
-                        if (DateFormat::normalizeDate(invDate) == todayNorm) match = true;
-                    }
-                }
-                if (!match) continue;
-
-                shiftTotalRev += amt;
-                std::string method = cMethod ? cMethod : "";
-                if (method == "TienMat" || method == "CASH") {
-                    shiftCashRev += amt;
+                    sqlite3_finalize(stmt);
                 }
             }
-            sqlite3_finalize(stmt);
-        }
 
-        sqlite3_close(dbConn);
+            sqlite3_close(dbConn);
+        }
     }
 
     shiftCalculatedSysRev = shiftTotalRev;
     shiftCalculatedCashRev = shiftCashRev;
-    shiftCalculatedActualCash = shiftCashRev;
+    if (!currentShiftId.empty() && !shiftIsClosed) {
+        shiftCalculatedActualCash = shiftCashRev;
+        if (inputShiftActualCash) {
+            inputShiftActualCash->setText(std::to_string(shiftCalculatedActualCash));
+        }
+        shiftCalculatedDiff = shiftCalculatedActualCash - shiftCashRev;
+    } else {
+        shiftCalculatedActualCash = 0;
+        shiftCalculatedDiff = 0;
+        if (inputShiftActualCash) {
+            inputShiftActualCash->setText("");
+        }
+    }
+    shiftDataLoading = false;
+}
 
-    if (inputShiftActualCash) {
-        inputShiftActualCash->setText(std::to_string(shiftCalculatedActualCash));
+static std::string formatSignedDiffVnd(long long diff) {
+    if (diff == 0) return "0 đ";
+    if (diff > 0) return "+" + formatDongShort(diff);
+    return "-" + formatDongShort(-diff);
+}
+
+static std::string stripVietnameseShiftAccents(const std::string& s) {
+    static const std::pair<const char*, char> kMap[] = {
+        {"á",'a'},{"à",'a'},{"ả",'a'},{"ã",'a'},{"ạ",'a'},{"ă",'a'},{"ắ",'a'},{"ằ",'a'},{"ẳ",'a'},{"ẵ",'a'},{"ặ",'a'},{"â",'a'},{"ấ",'a'},{"ầ",'a'},{"ẩ",'a'},{"ẫ",'a'},{"ậ",'a'},
+        {"Á",'a'},{"À",'a'},{"Ả",'a'},{"Ã",'a'},{"Ạ",'a'},{"Ă",'a'},{"Ắ",'a'},{"Ằ",'a'},{"Ẳ",'a'},{"Ẵ",'a'},{"Ặ",'a'},{"Â",'a'},{"Ấ",'a'},{"Ầ",'a'},{"Ẩ",'a'},{"Ẫ",'a'},{"Ậ",'a'},
+        {"đ",'d'},{"Đ",'d'},
+        {"é",'e'},{"è",'e'},{"ẻ",'e'},{"ẽ",'e'},{"ẹ",'e'},{"ê",'e'},{"ế",'e'},{"ề",'e'},{"ể",'e'},{"ễ",'e'},{"ệ",'e'},
+        {"É",'e'},{"È",'e'},{"Ẻ",'e'},{"Ẽ",'e'},{"Ẹ",'e'},{"Ê",'e'},{"Ế",'e'},{"Ề",'e'},{"Ể",'e'},{"Ễ",'e'},{"Ệ",'e'},
+        {"í",'i'},{"ì",'i'},{"ỉ",'i'},{"ĩ",'i'},{"ị",'i'},{"Í",'i'},{"Ì",'i'},{"Ỉ",'i'},{"Ĩ",'i'},{"Ị",'i'},
+        {"ó",'o'},{"ò",'o'},{"ỏ",'o'},{"õ",'o'},{"ọ",'o'},{"ô",'o'},{"ố",'o'},{"ồ",'o'},{"ổ",'o'},{"ỗ",'o'},{"ộ",'o'},{"ơ",'o'},{"ớ",'o'},{"ờ",'o'},{"ở",'o'},{"ỡ",'o'},{"ợ",'o'},
+        {"Ó",'o'},{"Ò",'o'},{"Ỏ",'o'},{"Õ",'o'},{"Ọ",'o'},{"Ô",'o'},{"Ố",'o'},{"Ồ",'o'},{"Ổ",'o'},{"Ỗ",'o'},{"Ộ",'o'},{"Ơ",'o'},{"Ớ",'o'},{"Ờ",'o'},{"Ở",'o'},{"Ỡ",'o'},{"Ợ",'o'},
+        {"ú",'u'},{"ù",'u'},{"ủ",'u'},{"ũ",'u'},{"ụ",'u'},{"ư",'u'},{"ứ",'u'},{"ừ",'u'},{"ử",'u'},{"ữ",'u'},{"ự",'u'},
+        {"Ú",'u'},{"Ù",'u'},{"Ủ",'u'},{"Ũ",'u'},{"Ụ",'u'},{"Ư",'u'},{"Ứ",'u'},{"Ừ",'u'},{"Ử",'u'},{"Ữ",'u'},{"Ự",'u'},
+        {"ý",'y'},{"ỳ",'y'},{"ỷ",'y'},{"ỹ",'y'},{"ỵ",'y'},{"Ý",'y'},{"Ỳ",'y'},{"Ỷ",'y'},{"Ỹ",'y'},{"Ỵ",'y'}
+    };
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) {
+            out.push_back(static_cast<char>(std::tolower(c)));
+            ++i;
+            continue;
+        }
+        bool matched = false;
+        for (const auto& kv : kMap) {
+            std::string key(kv.first);
+            if (i + key.size() <= s.size() && s.compare(i, key.size(), key) == 0) {
+                out.push_back(kv.second);
+                i += key.size();
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) {
+            out.push_back(static_cast<char>(c));
+            ++i;
+        }
+    }
+    return out;
+}
+
+static std::string normalizeShiftSearchText(const std::string& raw) {
+    std::string noAccent = stripVietnameseShiftAccents(raw);
+    std::string out;
+    out.reserve(noAccent.size());
+    bool prevSpace = true;
+    for (unsigned char c : noAccent) {
+        if (std::isspace(c)) {
+            if (!prevSpace) {
+                out.push_back(' ');
+                prevSpace = true;
+            }
+        } else {
+            out.push_back(static_cast<char>(std::tolower(c)));
+            prevSpace = false;
+        }
+    }
+    if (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+static std::vector<int> getFilteredAdminShiftIndices(int statusFilter, const std::string& searchRaw) {
+    std::vector<int> indices;
+    std::string qNorm = normalizeShiftSearchText(searchRaw);
+    for (size_t i = 0; i < s_cachedAdminProfiles.size(); ++i) {
+        const auto& p = s_cachedAdminProfiles[i];
+        if (statusFilter == 1 && p.trangThai != "DangLam") continue;
+        if (statusFilter == 2 && p.trangThai != "ChoDuyet" && p.trangThai != "YeuCauDieuChinh") continue;
+        if (statusFilter == 3 && p.trangThai != "DaDuyet") continue;
+
+        if (!qNorm.empty()) {
+            std::string hay = normalizeShiftSearchText(p.maCa + " " + p.thuNgan + " " + p.maNV);
+            if (hay.find(qNorm) == std::string::npos) continue;
+        }
+        indices.push_back(static_cast<int>(i));
+    }
+    return indices;
+}
+
+void CinemaUIApp::selectAdminShiftById(const std::string& maCa) {
+    adminSelectedShiftId = maCa;
+    adminShiftPickerOpen = false;
+    adminShiftPickerHoveredIdx = -1;
+
+    // Clear temporary inputs from previous shift
+    if (inputAdminManagerPin) {
+        inputAdminManagerPin->setText("");
+        inputAdminManagerPin->setFocused(false);
+    }
+    if (adminNextCashierDropdown) {
+        adminNextCashierDropdown->setExpanded(false);
+        if (!staffUserList.empty()) {
+            adminNextCashierDropdown->setSelectedIndex(0);
+        }
+    }
+    shiftStatusBannerMsg.clear();
+
+    // Reload fresh KPIs, payment reconciliation, showtime revenue & F&B from SQLite
+    reloadShiftReportData();
+
+    if (adminSelectedShiftIdx >= 0 && adminSelectedShiftIdx < static_cast<int>(s_cachedAdminProfiles.size())) {
+        const auto& p = s_cachedAdminProfiles[adminSelectedShiftIdx];
+        adminShiftApproved = (p.trangThai == "DaDuyet");
+        ActivityLog::ghiNhan(currentUserId, currentUserRole, "CHUYEN_CA_DOI_SOAT",
+                             "Chọn đối soát ca " + p.maCa + " (" + p.tenCa + ") - Thu ngân: " + p.thuNgan);
+        shiftStatusBannerMsg = "Đang xem " + p.maCa + " (" + p.tenCa + " - " + p.ngay + ")";
+        shiftStatusBannerIsError = false;
+        shiftStatusBannerClock.restart();
+    }
+}
+
+bool CinemaUIApp::handleAdminShiftPickerEvent(const sf::Event& event, sf::Vector2f mousePos) {
+    if (!adminShiftPickerOpen) return false;
+
+    sf::Vector2f viewSz = window.getView().getSize();
+    float safeW = std::max(1100.f, viewSz.x > 0.f ? viewSz.x : 1728.f);
+    float safeH = std::max(760.f, viewSz.y > 0.f ? viewSz.y : 972.f);
+    float mW = std::min(880.f, safeW - 80.f);
+    float mH = std::min(580.f, safeH - 80.f);
+    float mX = std::round((safeW - mW) * 0.5f);
+    float mY = std::round((safeH - mH) * 0.5f);
+
+    if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Escape) {
+        adminShiftPickerOpen = false;
+        if (inputAdminShiftSearch) inputAdminShiftSearch->setFocused(false);
+        return true;
     }
 
-    shiftCalculatedDiff = shiftCalculatedActualCash - shiftCashRev;
+    // Search input events inside modal
+    if (inputAdminShiftSearch) {
+        std::string beforeSearch = inputAdminShiftSearch->getText();
+        if (event.type == sf::Event::MouseButtonPressed) {
+            inputAdminShiftSearch->handleMouseButtonPressed(event.mouseButton.button, mousePos);
+        } else if (event.type == sf::Event::MouseMoved) {
+            inputAdminShiftSearch->handleMouseMove(mousePos);
+        } else if (event.type == sf::Event::MouseButtonReleased) {
+            inputAdminShiftSearch->handleMouseButtonReleased(event.mouseButton.button, mousePos);
+        } else if (event.type == sf::Event::TextEntered) {
+            inputAdminShiftSearch->handleTextEntered(event.text.unicode);
+        } else if (event.type == sf::Event::KeyPressed) {
+            inputAdminShiftSearch->handleKeyPressed(event.key);
+        }
+        if (inputAdminShiftSearch->getText() != beforeSearch) {
+            adminShiftPickerScroll = 0;
+        }
+    }
+
+    std::string searchTxt = inputAdminShiftSearch ? inputAdminShiftSearch->getText() : "";
+    std::vector<int> filtered = getFilteredAdminShiftIndices(adminShiftPickerStatusFilter, searchTxt);
+
+    float listY = mY + 154.f;
+    float rowH = 54.f;
+    float listH = std::max(160.f, mH - 180.f);
+    int visibleRows = std::max(1, static_cast<int>(listH / rowH));
+    int maxScroll = std::max(0, static_cast<int>(filtered.size()) - visibleRows);
+    if (adminShiftPickerScroll > maxScroll) adminShiftPickerScroll = maxScroll;
+    if (adminShiftPickerScroll < 0) adminShiftPickerScroll = 0;
+
+    if (event.type == sf::Event::MouseWheelScrolled) {
+        if (mousePos.x >= mX && mousePos.x <= mX + mW && mousePos.y >= listY && mousePos.y <= listY + listH) {
+            adminShiftPickerScroll -= static_cast<int>(event.mouseWheelScroll.delta);
+            adminShiftPickerScroll = std::max(0, std::min(maxScroll, adminShiftPickerScroll));
+        }
+        return true;
+    }
+
+    if (event.type == sf::Event::MouseMoved) {
+        adminShiftPickerHoveredIdx = -1;
+        if (mousePos.x >= mX + 20.f && mousePos.x <= mX + mW - 20.f &&
+            mousePos.y >= listY && mousePos.y < listY + visibleRows * rowH) {
+            int rel = static_cast<int>((mousePos.y - listY) / rowH);
+            int idx = adminShiftPickerScroll + rel;
+            if (idx >= 0 && idx < static_cast<int>(filtered.size())) {
+                adminShiftPickerHoveredIdx = idx;
+            }
+        }
+        return true;
+    }
+
+    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+        // Click outside modal -> close
+        if (mousePos.x < mX || mousePos.x > mX + mW || mousePos.y < mY || mousePos.y > mY + mH) {
+            adminShiftPickerOpen = false;
+            if (inputAdminShiftSearch) inputAdminShiftSearch->setFocused(false);
+            return true;
+        }
+        // Close [X] button top-right
+        float closeX = mX + mW - 46.f;
+        float closeY = mY + 18.f;
+        if (mousePos.x >= closeX && mousePos.x <= closeX + 30.f && mousePos.y >= closeY && mousePos.y <= closeY + 30.f) {
+            adminShiftPickerOpen = false;
+            if (inputAdminShiftSearch) inputAdminShiftSearch->setFocused(false);
+            return true;
+        }
+
+        // Status filter pills (Tất cả, Đang mở, Chờ duyệt, Đã duyệt)
+        float pillY = mY + 70.f;
+        float pillH = 34.f;
+        float pillGap = 8.f;
+        float pillWidths[4] = {78.f, 94.f, 98.f, 92.f};
+        float px = mX + 24.f;
+        for (int i = 0; i < 4; ++i) {
+            if (mousePos.x >= px && mousePos.x <= px + pillWidths[i] && mousePos.y >= pillY && mousePos.y <= pillY + pillH) {
+                adminShiftPickerStatusFilter = i;
+                adminShiftPickerScroll = 0;
+                return true;
+            }
+            px += pillWidths[i] + pillGap;
+        }
+
+        // Shift row click
+        if (mousePos.x >= mX + 20.f && mousePos.x <= mX + mW - 20.f &&
+            mousePos.y >= listY && mousePos.y < listY + visibleRows * rowH) {
+            int rel = static_cast<int>((mousePos.y - listY) / rowH);
+            int idx = adminShiftPickerScroll + rel;
+            if (idx >= 0 && idx < static_cast<int>(filtered.size())) {
+                selectAdminShiftById(s_cachedAdminProfiles[filtered[idx]].maCa);
+                return true;
+            }
+        }
+    }
+
+    return true;
 }
 
 void CinemaUIApp::renderShiftReportView() {
-    float contentAreaW = 1728.f - sidebarWidth;
-    float contentAreaH = 972.f;
+    sf::Vector2f viewSz = window.getView().getSize();
+    float viewW = viewSz.x > 0.f ? viewSz.x : 1728.f;
+    float viewH = viewSz.y > 0.f ? viewSz.y : 972.f;
 
-    // Background Canvas (#f1f5f9 / #f8fafc)
+    syncShiftReportLayout(viewW, viewH);
+
+    float contentAreaW = viewW - sidebarWidth;
+    float contentAreaH = viewH;
+
+    // Clean light canvas (#F1F5F9)
     sf::RectangleShape bgRect(sf::Vector2f(contentAreaW, contentAreaH));
     bgRect.setPosition(sidebarWidth, 0.f);
     bgRect.setFillColor(sf::Color(241, 245, 249));
     window.draw(bgRect);
 
-    auto drawTxt = [&](const std::string& text, float x, float y, unsigned int size, const sf::Color& color, bool bold = false) {
+    auto buildText = [&](const std::string& text, unsigned int baseSize, const sf::Color& color, bool bold) -> sf::Text {
         sf::Text t;
-        t.setFont(Theme::FontPrimary);
-        t.setCharacterSize(size);
+        t.setFont(bold ? Theme::FontTitle : Theme::FontPrimary);
+        t.setCharacterSize(Theme::scaleFont(baseSize));
         t.setFillColor(color);
-        if (bold) t.setStyle(sf::Text::Bold);
         t.setString(toSfString(text));
+        return t;
+    };
+
+    auto fitTextWidth = [&](sf::Text& t, float maxWidth) -> float {
+        sf::FloatRect b = t.getLocalBounds();
+        float sc = 1.f;
+        if (maxWidth > 0.f && b.width > maxWidth && b.width > 0.f) {
+            sc = maxWidth / b.width;
+            t.setScale(sc, sc);
+        }
+        return sc;
+    };
+
+    auto measureTxtW = [&](const std::string& text, unsigned int baseSize, bool bold = false) -> float {
+        sf::Text t = buildText(text, baseSize, sf::Color::Black, bold);
+        return t.getLocalBounds().width;
+    };
+
+    auto drawTxt = [&](const std::string& text, float x, float y, unsigned int baseSize, const sf::Color& color, bool bold = false, float maxWidth = 0.f) {
+        sf::Text t = buildText(text, baseSize, color, bold);
+        fitTextWidth(t, maxWidth);
         t.setPosition(std::round(x), std::round(y));
         window.draw(t);
     };
 
-    auto drawRightTxt = [&](const std::string& text, float rightX, float y, unsigned int size, const sf::Color& color, bool bold = false) {
-        sf::Text t;
-        t.setFont(Theme::FontPrimary);
-        t.setCharacterSize(size);
-        t.setFillColor(color);
-        if (bold) t.setStyle(sf::Text::Bold);
-        t.setString(toSfString(text));
+    auto drawRightTxt = [&](const std::string& text, float rightX, float y, unsigned int baseSize, const sf::Color& color, bool bold = false, float maxWidth = 0.f) {
+        sf::Text t = buildText(text, baseSize, color, bold);
+        float sc = fitTextWidth(t, maxWidth);
         sf::FloatRect b = t.getLocalBounds();
-        t.setPosition(std::round(rightX - b.width - b.left), std::round(y));
+        t.setPosition(std::round(rightX - (b.width + b.left) * sc), std::round(y));
         window.draw(t);
     };
 
-    auto drawCenteredTxt = [&](const std::string& text, float cx, float cy, unsigned int size, const sf::Color& color, bool bold = false) {
-        sf::Text t;
-        t.setFont(Theme::FontPrimary);
-        t.setCharacterSize(size);
-        t.setFillColor(color);
-        if (bold) t.setStyle(sf::Text::Bold);
-        t.setString(toSfString(text));
+    auto drawCenteredTxt = [&](const std::string& text, float cx, float cy, unsigned int baseSize, const sf::Color& color, bool bold = false, float maxWidth = 0.f) {
+        sf::Text t = buildText(text, baseSize, color, bold);
+        float sc = fitTextWidth(t, maxWidth);
         sf::FloatRect b = t.getLocalBounds();
-        t.setPosition(std::round(cx - b.width / 2.f - b.left), std::round(cy - b.height / 2.f - b.top));
+        t.setPosition(std::round(cx - (b.width * 0.5f + b.left) * sc), std::round(cy - (b.height * 0.5f + b.top) * sc));
         window.draw(t);
     };
+
+    auto drawCard = [&](float x, float y, float w, float h, float radius = 12.f) {
+        RoundedRectRenderer::render(
+            window,
+            sf::Vector2f(x, y),
+            sf::Vector2f(w, h),
+            radius,
+            sf::Color::White,
+            1.f,
+            sf::Color(226, 232, 240)
+        );
+    };
+
+    const sf::Color textDark(15, 23, 42);
+    const sf::Color textBody(51, 65, 85);
+    const sf::Color textMuted(71, 85, 105);
+    const sf::Color accentBlue(2, 132, 199);
+    const sf::Color accentGreen(21, 128, 61);
+    const sf::Color accentAmber(180, 83, 9);
+    const sf::Color accentRed(220, 38, 38);
+
+    float padX = 20.f;
+    float startX = sidebarWidth + padX;
+    float contentW = std::max(800.f, viewW - startX - padX);
+
+    // Clear status banner automatically after 7 seconds
+    if (!shiftStatusBannerMsg.empty() && shiftStatusBannerClock.getElapsedTime().asSeconds() > 7.0f) {
+        shiftStatusBannerMsg.clear();
+    }
 
     // =========================================================================================
-    // MODE A: ADMIN REVENUE RECONCILIATION & SHIFT CLOSING (media_1795197286781_0606a2d9.jpg)
+    // MODE A: ADMIN REVENUE RECONCILIATION & SHIFT CLOSING
     // =========================================================================================
     if ((currentUserRole == "Admin" || currentUserRole == "Khách") && !adminShowHistorySubView) {
-        float startX = sidebarWidth + 18.f; // 268.f
-        float contentW = 1728.f - startX - 18.f; // 1442.f
+        bool hasProfiles = !s_cachedAdminProfiles.empty();
+        int totalShifts = static_cast<int>(s_cachedAdminProfiles.size());
+        bool hasSelectedShift = (hasProfiles && !adminSelectedShiftId.empty() && adminSelectedShiftIdx >= 0 && adminSelectedShiftIdx < totalShifts);
 
-        const auto& profiles = getAdminShiftProfiles();
-        const auto& p = profiles[adminSelectedShiftIdx % profiles.size()];
-        adminShiftApproved = (p.trangThai == "DaDuyet");
+        // Update "Chọn ca (N)" button label
+        if (btnAdminShiftExit) {
+            btnAdminShiftExit->setText("Chọn ca (" + std::to_string(totalShifts) + ")");
+            btnAdminShiftExit->setEnabled(totalShifts > 0);
+        }
+
+        // Helper lambda to draw Shift Picker Modal Overlay on top when open
+        auto renderShiftPickerModal = [&]() {
+            if (!adminShiftPickerOpen) return;
+
+            sf::RectangleShape backdrop(sf::Vector2f(viewW, viewH));
+            backdrop.setPosition(0.f, 0.f);
+            backdrop.setFillColor(sf::Color(15, 23, 42, 130));
+            window.draw(backdrop);
+
+            float safeW = std::max(1100.f, viewW);
+            float safeH = std::max(760.f, viewH);
+            float mW = std::min(880.f, safeW - 80.f);
+            float mH = std::min(580.f, safeH - 80.f);
+            float mX = std::round((safeW - mW) * 0.5f);
+            float mY = std::round((safeH - mH) * 0.5f);
+
+            RoundedRectRenderer::render(window, sf::Vector2f(mX, mY), sf::Vector2f(mW, mH), 14.f, sf::Color::White, 1.f, sf::Color(203, 213, 225));
+
+            std::string searchTxt = inputAdminShiftSearch ? inputAdminShiftSearch->getText() : "";
+            std::vector<int> filtered = getFilteredAdminShiftIndices(adminShiftPickerStatusFilter, searchTxt);
+
+            drawTxt("Chọn ca đối soát", mX + 24.f, mY + 20.f, 19, textDark, true, 240.f);
+            std::string cntBadge = std::to_string(filtered.size()) + " / " + std::to_string(totalShifts) + " ca";
+            float cbW = std::max(84.f, measureTxtW(cntBadge, 12, true) + 22.f);
+            RoundedRectRenderer::render(window, sf::Vector2f(mX + 210.f, mY + 21.f), sf::Vector2f(cbW, 24.f), 12.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
+            drawCenteredTxt(cntBadge, mX + 210.f + cbW * 0.5f, mY + 33.f, 12, accentBlue, true, cbW - 10.f);
+
+            // Close [X] button
+            float closeX = mX + mW - 46.f;
+            float closeY = mY + 18.f;
+            RoundedRectRenderer::render(window, sf::Vector2f(closeX, closeY), sf::Vector2f(30.f, 30.f), 8.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
+            drawCenteredTxt("X", closeX + 15.f, closeY + 15.f, 13, textMuted, true);
+
+            // Filter Pills: Tất cả | Đang mở | Chờ duyệt | Đã duyệt
+            const char* pillLabels[4] = {"Tất cả", "Đang mở", "Chờ duyệt", "Đã duyệt"};
+            float pillWidths[4] = {78.f, 94.f, 98.f, 92.f};
+            float pillY = mY + 70.f;
+            float pillH = 34.f;
+            float pillGap = 8.f;
+            float px = mX + 24.f;
+            for (int i = 0; i < 4; ++i) {
+                bool active = (adminShiftPickerStatusFilter == i);
+                RoundedRectRenderer::render(
+                    window,
+                    sf::Vector2f(px, pillY),
+                    sf::Vector2f(pillWidths[i], pillH),
+                    8.f,
+                    active ? sf::Color(2, 132, 199) : sf::Color(248, 250, 252),
+                    1.f,
+                    active ? sf::Color(2, 132, 199) : sf::Color(203, 213, 225)
+                );
+                drawCenteredTxt(pillLabels[i], px + pillWidths[i] * 0.5f, pillY + pillH * 0.5f, 13, active ? sf::Color::White : textBody, true, pillWidths[i] - 10.f);
+                px += pillWidths[i] + pillGap;
+            }
+
+            if (inputAdminShiftSearch) inputAdminShiftSearch->draw(window);
+
+            // Table Header
+            float thY = mY + 120.f;
+            float thH = 34.f;
+            sf::RectangleShape mthBg(sf::Vector2f(mW - 40.f, thH));
+            mthBg.setPosition(mX + 20.f, thY);
+            mthBg.setFillColor(sf::Color(248, 250, 252));
+            window.draw(mthBg);
+            sf::RectangleShape mthBot(sf::Vector2f(mW - 40.f, 1.f));
+            mthBot.setPosition(mX + 20.f, thY + thH);
+            mthBot.setFillColor(sf::Color(226, 232, 240));
+            window.draw(mthBot);
+
+            float col0 = mX + 32.f;                         // Mã ca
+            float col1 = mX + 112.f;                        // Ca / Ngày giờ
+            float col2 = mX + std::round(mW * 0.36f);       // Thu ngân
+            float col3R = mX + std::round(mW * 0.67f);      // Doanh thu
+            float col4R = mX + std::round(mW * 0.83f);      // Chênh lệch
+            float col5C = mX + std::round(mW * 0.915f);     // Trạng thái
+
+            drawTxt("MÃ CA", col0, thY + 9.f, 11, textMuted, true, 72.f);
+            drawTxt("CA / NGÀY GIỜ", col1, thY + 9.f, 11, textMuted, true, mW * 0.22f);
+            drawTxt("THU NGÂN", col2, thY + 9.f, 11, textMuted, true, mW * 0.20f);
+            drawRightTxt("DOANH THU", col3R, thY + 9.f, 11, textMuted, true, 120.f);
+            drawRightTxt("CHÊNH LỆCH", col4R, thY + 9.f, 11, textMuted, true, 120.f);
+            drawCenteredTxt("TRẠNG THÁI", col5C, thY + 17.f, 11, textMuted, true, 96.f);
+
+            float listY = thY + thH;
+            float rowH = 54.f;
+            float listH = std::max(160.f, mH - 180.f);
+            int visibleRows = std::max(1, static_cast<int>(listH / rowH));
+
+            if (filtered.empty()) {
+                drawCenteredTxt("Không tìm thấy ca phù hợp", mX + mW * 0.5f, listY + listH * 0.42f, 16, textDark, true, mW - 80.f);
+                drawCenteredTxt("Thử đổi bộ lọc trạng thái hoặc từ khóa tìm kiếm.", mX + mW * 0.5f, listY + listH * 0.54f, 13, textMuted, false, mW - 80.f);
+            } else {
+                int startI = std::max(0, adminShiftPickerScroll);
+                int endI = std::min(static_cast<int>(filtered.size()), startI + visibleRows);
+                for (int i = startI; i < endI; ++i) {
+                    const auto& sp = s_cachedAdminProfiles[filtered[i]];
+                    float ry = listY + static_cast<float>(i - startI) * rowH;
+                    bool isSel = (!adminSelectedShiftId.empty() && sp.maCa == adminSelectedShiftId);
+                    bool isHov = (i == adminShiftPickerHoveredIdx);
+
+                    if (isSel || isHov) {
+                        RoundedRectRenderer::render(
+                            window,
+                            sf::Vector2f(mX + 20.f, ry + 2.f),
+                            sf::Vector2f(mW - 40.f, rowH - 4.f),
+                            8.f,
+                            isSel ? sf::Color(240, 249, 255) : sf::Color(248, 250, 252),
+                            isSel ? 1.2f : 0.f,
+                            isSel ? sf::Color(125, 211, 252) : sf::Color::Transparent
+                        );
+                    }
+
+                    sf::RectangleShape rDiv(sf::Vector2f(mW - 48.f, 1.f));
+                    rDiv.setPosition(mX + 24.f, ry + rowH - 1.f);
+                    rDiv.setFillColor(sf::Color(241, 245, 249));
+                    window.draw(rDiv);
+
+                    drawTxt(sp.maCa, col0, ry + 16.f, 14, accentBlue, true, 72.f);
+                    drawTxt(sp.tenCa + " • " + sp.ngay, col1, ry + 9.f, 13, textDark, true, col2 - col1 - 12.f);
+                    drawTxt(sp.khungGio, col1, ry + 29.f, 12, textMuted, false, col2 - col1 - 12.f);
+                    drawTxt(sp.thuNgan, col2, ry + 16.f, 13, textDark, false, col3R - col2 - 110.f);
+                    drawRightTxt(formatDongShort(sp.tongDoanhThu), col3R, ry + 16.f, 13, textDark, true, 120.f);
+
+                    std::string diffStr = formatSignedDiffVnd(sp.chenhLech);
+                    sf::Color diffCol = (sp.chenhLech == 0) ? accentGreen : (sp.chenhLech > 0 ? accentAmber : accentRed);
+                    drawRightTxt(diffStr, col4R, ry + 16.f, 13, diffCol, true, 120.f);
+
+                    sf::Color sBg, sBr, sFg, sDot;
+                    getShiftStatusColors(sp.trangThai, sBg, sBr, sFg, sDot);
+                    std::string sLbl = getShiftStatusLabel(sp.trangThai);
+                    float spW = std::min(96.f, mW * 0.12f);
+                    RoundedRectRenderer::render(window, sf::Vector2f(col5C - spW * 0.5f, ry + 14.f), sf::Vector2f(spW, 26.f), 13.f, sBg, 1.f, sBr);
+                    drawCenteredTxt(sLbl, col5C, ry + 27.f, 12, sFg, true, spW - 10.f);
+                }
+
+                if (static_cast<int>(filtered.size()) > visibleRows) {
+                    drawRightTxt("Cuộn chuột để xem thêm (" + std::to_string(startI + 1) + "-" + std::to_string(endI) + "/" + std::to_string(filtered.size()) + ")", mX + mW - 24.f, mY + mH - 22.f, 11, textMuted, false, 240.f);
+                }
+            }
+        };
 
         // -----------------------------------------------------------------
-        // 1. TOP POS / SHIFT HEADER CARD (y = 10.f, h = 54.f)
+        // 1. UNIFIED HEADER: THÔNG TIN CA & TRẠNG THÁI (y = 16, h = 84)
         // -----------------------------------------------------------------
-        float topY = 10.f;
-        float topH = 54.f;
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(startX, topY),
-            sf::Vector2f(contentW, topH),
-            10.f,
-            sf::Color::White,
-            1.f,
-            sf::Color(226, 232, 240)
-        );
+        float hdrY = 16.f;
+        float hdrH = 84.f;
+        drawCard(startX, hdrY, contentW, hdrH, 12.f);
 
-        // Blue POS Monitor Icon Sticker
-        RoundedRectRenderer::render(window, sf::Vector2f(startX + 14.f, topY + 9.f), sf::Vector2f(36.f, 36.f), 8.f, sf::Color(2, 132, 199));
-        RoundedRectRenderer::render(window, sf::Vector2f(startX + 22.f, topY + 16.f), sf::Vector2f(20.f, 14.f), 2.f, sf::Color::White);
-        RoundedRectRenderer::render(window, sf::Vector2f(startX + 24.f, topY + 18.f), sf::Vector2f(16.f, 10.f), 1.f, sf::Color(2, 132, 199));
-        sf::RectangleShape monStand(sf::Vector2f(8.f, 3.f));
-        monStand.setPosition(startX + 28.f, topY + 31.f);
-        monStand.setFillColor(sf::Color::White);
-        window.draw(monStand);
-        sf::RectangleShape monBase(sf::Vector2f(14.f, 2.f));
-        monBase.setPosition(startX + 25.f, topY + 34.f);
-        monBase.setFillColor(sf::Color::White);
-        window.draw(monBase);
+        float rightBtnsReserve = 400.f;
+        float hdrTextMaxW = std::max(360.f, contentW - rightBtnsReserve - 36.f);
 
-        drawTxt("CINESTAR – POS (QUẦY", startX + 60.f, topY + 9.f, 13, sf::Color(15, 23, 42), true);
-        drawTxt("NHÂN VIÊN)", startX + 60.f, topY + 27.f, 13, sf::Color(15, 23, 42), true);
+        drawTxt("Báo cáo kết ca & Đối soát", startX + 22.f, hdrY + 12.f, 20, textDark, true, std::min(340.f, hdrTextMaxW));
 
-        // Online Status Pill
-        float pillOnlineX = startX + 266.f;
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(pillOnlineX, topY + 9.f),
-            sf::Vector2f(154.f, 36.f),
-            18.f,
-            sf::Color(236, 253, 245),
-            1.f,
-            sf::Color(167, 243, 208)
-        );
-        sf::CircleShape onlineDot(3.5f);
-        onlineDot.setFillColor(sf::Color(16, 185, 129));
-        onlineDot.setPosition(pillOnlineX + 12.f, topY + 24.f);
-        window.draw(onlineDot);
-        drawTxt("HỆ THỐNG TRỰC", pillOnlineX + 26.f, topY + 12.f, 10, sf::Color(5, 150, 105), true);
-        drawTxt("TUYẾN", pillOnlineX + 26.f, topY + 26.f, 10, sf::Color(5, 150, 105), true);
+        if (hasSelectedShift) {
+            const auto& p = s_cachedAdminProfiles[adminSelectedShiftIdx];
+            adminShiftApproved = (p.trangThai == "DaDuyet");
 
-        // Calendar Sticker & Date
-        float calX = startX + 438.f;
-        RoundedRectRenderer::render(window, sf::Vector2f(calX, topY + 20.f), sf::Vector2f(14.f, 14.f), 2.f, sf::Color::White, 1.3f, sf::Color(100, 116, 139));
-        sf::RectangleShape calBar(sf::Vector2f(14.f, 4.f));
-        calBar.setPosition(calX, topY + 20.f);
-        calBar.setFillColor(sf::Color(100, 116, 139));
-        window.draw(calBar);
+            // Status Pill right beside title
+            float titleW = std::min(340.f, measureTxtW("Báo cáo kết ca & Đối soát", 20, true));
+            float pillX = startX + 22.f + titleW + 16.f;
+            sf::Color sBg, sBr, sFg, sDot;
+            getShiftStatusColors(p.trangThai, sBg, sBr, sFg, sDot);
+            std::string statusLabel = getShiftStatusLabel(p.trangThai);
+            float pillW = std::max(114.f, measureTxtW(statusLabel, 13, true) + 38.f);
 
-        drawTxt("Hôm nay, Thứ Bảy", calX + 22.f, topY + 11.f, 11, sf::Color(71, 85, 105));
-        drawTxt(p.ngay, calX + 22.f, topY + 27.f, 11.5, sf::Color(30, 41, 59), true);
+            RoundedRectRenderer::render(window, sf::Vector2f(pillX, hdrY + 14.f), sf::Vector2f(pillW, 28.f), 14.f, sBg, 1.f, sBr);
+            sf::CircleShape dot(4.f);
+            dot.setFillColor(sDot);
+            dot.setPosition(pillX + 12.f, hdrY + 24.f);
+            window.draw(dot);
+            drawTxt(statusLabel, pillX + 26.f, hdrY + 17.f, 13, sFg, true, pillW - 34.f);
 
-        // Shift Info
-        float shInfoX = startX + 610.f;
-        drawTxt("Ca: " + p.tenCa.substr(3), shInfoX, topY + 11.f, 11.5, sf::Color(180, 83, 9), true);
-        drawTxt("(" + p.quay + ")", shInfoX, topY + 27.f, 11.5, sf::Color(180, 83, 9), true);
+            // Concise shift metadata strip on line 2
+            std::string metaLine = p.maCa + "  •  " + p.tenCa + " (" + p.quay + ")  •  Thu ngân: " + p.thuNgan + "  •  " + p.khungGio + "  •  " + p.ngay;
+            drawTxt(metaLine, startX + 22.f, hdrY + 48.f, 14, textMuted, false, hdrTextMaxW);
+        } else {
+            std::string subText = shiftDataLoading
+                ? "Đang tải dữ liệu ca trực..."
+                : (!shiftLoadError.empty()
+                    ? shiftLoadError
+                    : (hasProfiles ? "Chưa chọn ca đối soát — Nhấn 'Chọn ca' để chọn phiên ca cần kiểm tra." : "Chưa có dữ liệu ca trực trong hệ thống."));
+            drawTxt(subText, startX + 22.f, hdrY + 48.f, 14, shiftLoadError.empty() ? textMuted : accentRed, false, hdrTextMaxW);
+        }
 
-        // Cashier Info
-        float cashInfoX = startX + 716.f;
-        drawTxt("Thu ngân: " + p.thuNgan, cashInfoX, topY + 19.f, 11.5, sf::Color(3, 105, 161), true);
-
-        // Clock Box
-        float clkBoxX = startX + 930.f;
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(clkBoxX, topY + 11.f),
-            sf::Vector2f(96.f, 32.f),
-            6.f,
-            sf::Color(241, 245, 249),
-            1.f,
-            sf::Color(203, 213, 225)
-        );
-        drawCenteredTxt(getCurrentTimeStr(), clkBoxX + 48.f, topY + 27.f, 12, sf::Color(15, 23, 42), true);
-
-        if (btnAdminShiftRefresh) btnAdminShiftRefresh->draw(window);
         if (btnAdminShiftExit) btnAdminShiftExit->draw(window);
-
-        // -----------------------------------------------------------------
-        // 2. SECOND HEADER BANNER CARD (y = 72.f, h = 64.f)
-        // -----------------------------------------------------------------
-        float banY = 72.f;
-        float banH = 64.f;
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(startX, banY),
-            sf::Vector2f(contentW, banH),
-            10.f,
-            sf::Color::White,
-            1.f,
-            sf::Color(226, 232, 240)
-        );
-
-        // Clipboard Check Sticker Badge
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(startX + 18.f, banY + 13.f),
-            sf::Vector2f(38.f, 38.f),
-            8.f,
-            sf::Color(240, 249, 255),
-            1.f,
-            sf::Color(186, 230, 253)
-        );
-        RoundedRectRenderer::render(window, sf::Vector2f(startX + 29.f, banY + 21.f), sf::Vector2f(16.f, 22.f), 2.f, sf::Color::White, 1.5f, sf::Color(2, 132, 199));
-        RoundedRectRenderer::render(window, sf::Vector2f(startX + 33.f, banY + 19.f), sf::Vector2f(8.f, 4.f), 1.f, sf::Color(2, 132, 199));
-        {
-            sf::RectangleShape arm1(sf::Vector2f(4.f, 1.8f));
-            arm1.setRotation(45.f);
-            arm1.setPosition(startX + 33.5f, banY + 31.5f);
-            arm1.setFillColor(sf::Color(2, 132, 199));
-            sf::RectangleShape arm2(sf::Vector2f(7.5f, 1.8f));
-            arm2.setRotation(-50.f);
-            arm2.setPosition(startX + 36.3f, banY + 34.3f);
-            arm2.setFillColor(sf::Color(2, 132, 199));
-            window.draw(arm1);
-            window.draw(arm2);
-        }
-
-        drawTxt("BÁO CÁO KẾT CA & ĐỐI SOÁT DOANH THU", startX + 70.f, banY + 11.f, 15.5, sf::Color(15, 23, 42), true);
-
-        // Pending / Approved Status Pill next to Title
-        float stPillX = startX + 430.f;
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(stPillX, banY + 11.f),
-            sf::Vector2f(164.f, 23.f),
-            11.5f,
-            adminShiftApproved ? sf::Color(220, 252, 231) : sf::Color(254, 243, 199),
-            1.f,
-            adminShiftApproved ? sf::Color(167, 243, 208) : sf::Color(253, 230, 138)
-        );
-        sf::CircleShape stPillDot(3.5f);
-        stPillDot.setFillColor(adminShiftApproved ? sf::Color(22, 163, 74) : sf::Color(217, 119, 6));
-        stPillDot.setPosition(stPillX + 11.f, banY + 19.f);
-        window.draw(stPillDot);
-        drawTxt(
-            adminShiftApproved ? "Đã duyệt chốt đối soát" : "Đang chờ chốt đối soát",
-            stPillX + 22.f,
-            banY + 15.f,
-            10.5,
-            adminShiftApproved ? sf::Color(21, 128, 61) : sf::Color(180, 83, 9),
-            true
-        );
-
-        std::string subLine = "Cinestar Cinema  •  " + p.quay + "  •  " + p.tenCa + "   •   Thu ngân: " + p.thuNgan + " (" + p.maNV + ")   •   Giờ trực: " + p.khungGio + "  •  " + p.ngay;
-        drawTxt(subLine, startX + 70.f, banY + 39.f, 11, sf::Color(71, 85, 105));
-
         if (btnAdminShiftHistory) btnAdminShiftHistory->draw(window);
+        if (btnAdminShiftRefresh) btnAdminShiftRefresh->draw(window);
+
+        // Handle Loading / Error / Empty / Unselected Waiting State cleanly
+        if (shiftDataLoading || !shiftLoadError.empty() || !hasProfiles || !hasSelectedShift) {
+            float stY = hdrY + hdrH + 20.f;
+            float stH = 260.f;
+            drawCard(startX, stY, contentW, stH, 12.f);
+            if (shiftDataLoading) {
+                drawCenteredTxt("Đang tải báo cáo kết ca...", startX + contentW * 0.5f, stY + 110.f, 19, accentBlue, true, contentW - 80.f);
+                drawCenteredTxt("Vui lòng chờ trong giây lát.", startX + contentW * 0.5f, stY + 152.f, 14, textMuted, false, contentW - 80.f);
+            } else if (!shiftLoadError.empty()) {
+                drawCenteredTxt("Không thể tải dữ liệu đối soát", startX + contentW * 0.5f, stY + 104.f, 19, accentRed, true, contentW - 80.f);
+                drawCenteredTxt(shiftLoadError, startX + contentW * 0.5f, stY + 144.f, 14, textBody, false, contentW - 80.f);
+                drawCenteredTxt("Nhấn 'Làm mới' ở góc trên để thử lại.", startX + contentW * 0.5f, stY + 178.f, 13, textMuted, false, contentW - 80.f);
+            } else if (!hasProfiles) {
+                drawCenteredTxt("Chưa có dữ liệu ca trực", startX + contentW * 0.5f, stY + 108.f, 19, textDark, true, contentW - 80.f);
+                drawCenteredTxt("Khi nhân viên mở hoặc chốt ca, báo cáo đối soát doanh thu sẽ hiển thị tại đây.", startX + contentW * 0.5f, stY + 148.f, 14, textMuted, false, contentW - 80.f);
+            } else {
+                // Waiting state when no shift is selected yet
+                drawCenteredTxt("Chưa chọn ca trực để đối soát", startX + contentW * 0.5f, stY + 86.f, 20, textDark, true, contentW - 80.f);
+                drawCenteredTxt("Mở danh sách ca để lọc theo trạng thái, tìm theo mã ca hoặc thu ngân và xem chi tiết đối soát.", startX + contentW * 0.5f, stY + 126.f, 14, textMuted, false, contentW - 80.f);
+                if (btnAdminOpenShiftPicker) {
+                    btnAdminOpenShiftPicker->setText("Mở danh sách ca (" + std::to_string(totalShifts) + ")");
+                    btnAdminOpenShiftPicker->draw(window);
+                }
+            }
+            renderShiftPickerModal();
+            return;
+        }
+
+        const auto& p = s_cachedAdminProfiles[adminSelectedShiftIdx];
 
         // -----------------------------------------------------------------
-        // 3. FOUR KPI STAT CARDS ROW (y = 144.f, h = 124.f)
+        // 2. KPI SUMMARY CARDS: TỔNG, VÉ, F&B, VOUCHER (y = 114, h = 126)
         // -----------------------------------------------------------------
-        float kpiY = 144.f;
-        float kpiH = 124.f;
+        float kpiY = 114.f;
+        float kpiH = 126.f;
         float kpiGap = 14.f;
-        float kpiW = (contentW - 3.f * kpiGap) / 4.f; // 350.f
+        float kpiW = (contentW - 3.f * kpiGap) / 4.f;
 
-        // --- KPI Card 1: TỔNG DOANH THU CA ---
-        {
-            float cx = startX;
-            RoundedRectRenderer::render(window, sf::Vector2f(cx, kpiY), sf::Vector2f(kpiW, kpiH), 10.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-            drawTxt("TỔNG DOANH THU CA", cx + 18.f, kpiY + 14.f, 11, sf::Color(100, 116, 139), true);
+        auto drawKpiCard = [&](int idx, const std::string& label, const std::string& value, const std::string& sub,
+                               const sf::Color& accent, const sf::Color& valCol) {
+            float cx = startX + static_cast<float>(idx) * (kpiW + kpiGap);
+            drawCard(cx, kpiY, kpiW, kpiH, 12.f);
 
-            // Banknote Sticker Badge
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + kpiW - 48.f, kpiY + 12.f), sf::Vector2f(32.f, 32.f), 8.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + kpiW - 41.f, kpiY + 22.f), sf::Vector2f(18.f, 12.f), 2.f, sf::Color::White, 1.3f, sf::Color(2, 132, 199));
-            sf::CircleShape billCir(2.5f);
-            billCir.setFillColor(sf::Color(2, 132, 199));
-            billCir.setPosition(cx + kpiW - 34.5f, kpiY + 25.5f);
-            window.draw(billCir);
+            // Clean top accent stripe
+            RoundedRectRenderer::render(window, sf::Vector2f(cx + 18.f, kpiY + 16.f), sf::Vector2f(4.f, 20.f), 2.f, accent);
+            drawTxt(label, cx + 30.f, kpiY + 14.f, 13, textMuted, true, kpiW - 48.f);
 
-            std::string revStr = formatDotNumber(p.tongDoanhThu);
-            drawTxt(revStr, cx + 18.f, kpiY + 38.f, 22, sf::Color(15, 23, 42), true);
-            drawTxt("VNĐ", cx + 26.f + static_cast<float>(revStr.size()) * 12.5f, kpiY + 47.f, 10.5, sf::Color(100, 116, 139), true);
+            drawTxt(value, cx + 18.f, kpiY + 46.f, 24, valCol, true, kpiW - 36.f);
+            drawTxt(sub, cx + 18.f, kpiY + 90.f, 13, textMuted, false, kpiW - 36.f);
+        };
 
-            drawTxt(std::to_string(p.tongLuotGD) + " lượt giao dịch", cx + 18.f, kpiY + 80.f, 11, sf::Color(100, 116, 139));
+        // Card 1: Tổng doanh thu ca
+        std::string gdSub = (p.tongLuotGD > 0)
+            ? (std::to_string(p.tongLuotGD) + " giao dịch  •  Thực tế " + formatDongShort(p.tienThucTe))
+            : ("Thực tế: " + formatDongShort(p.tienThucTe));
+        drawKpiCard(0, "TỔNG DOANH THU", formatDongShort(p.tongDoanhThu), gdSub, sf::Color(15, 23, 42), textDark);
 
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + kpiW - 108.f, kpiY + 77.f), sf::Vector2f(90.f, 22.f), 6.f, sf::Color(220, 252, 231));
-            drawCenteredTxt("↗ " + std::to_string(p.phanTramTarget) + "% Target", cx + kpiW - 63.f, kpiY + 88.f, 10, sf::Color(21, 128, 61), true);
-
-            // Progress bar
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + 18.f, kpiY + 108.f), sf::Vector2f(kpiW - 36.f, 5.f), 2.5f, sf::Color(226, 232, 240));
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + 18.f, kpiY + 108.f), sf::Vector2f((kpiW - 36.f) * 0.82f, 5.f), 2.5f, sf::Color(2, 132, 199));
+        // Card 2: Doanh thu vé
+        std::string tkSub = std::to_string(p.tongSoVe) + " vé";
+        if (p.tongSoVe > 0) {
+            std::string parts;
+            if (p.veVip > 0) parts += "VIP " + std::to_string(p.veVip);
+            if (p.veThuong > 0) parts += (parts.empty() ? "" : " • ") + std::string("Thường ") + std::to_string(p.veThuong);
+            if (p.veSweetbox > 0) parts += (parts.empty() ? "" : " • ") + std::string("Đôi ") + std::to_string(p.veSweetbox);
+            if (!parts.empty()) tkSub += "  (" + parts + ")";
+        } else if (p.doanhThuVe > 0) {
+            tkSub = "Tổng hợp doanh thu ca";
         }
+        drawKpiCard(1, "DOANH THU VÉ", formatDongShort(p.doanhThuVe), tkSub, accentBlue, accentBlue);
 
-        // --- KPI Card 2: DOANH THU VÉ XEM PHIM ---
-        {
-            float cx = startX + (kpiW + kpiGap);
-            RoundedRectRenderer::render(window, sf::Vector2f(cx, kpiY), sf::Vector2f(kpiW, kpiH), 10.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-            drawTxt("DOANH THU VÉ XEM PHIM", cx + 18.f, kpiY + 14.f, 11, sf::Color(100, 116, 139), true);
-
-            // Ticket Sticker Badge
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + kpiW - 48.f, kpiY + 12.f), sf::Vector2f(32.f, 32.f), 8.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + kpiW - 41.f, kpiY + 22.f), sf::Vector2f(18.f, 12.f), 2.f, sf::Color::White, 1.3f, sf::Color(2, 132, 199));
-            sf::RectangleShape tkPerf(sf::Vector2f(1.2f, 8.f));
-            tkPerf.setPosition(cx + kpiW - 29.f, kpiY + 24.f);
-            tkPerf.setFillColor(sf::Color(2, 132, 199));
-            window.draw(tkPerf);
-
-            std::string vStr = formatDotNumber(p.doanhThuVe);
-            drawTxt(vStr, cx + 18.f, kpiY + 38.f, 22, sf::Color(2, 132, 199), true);
-            drawTxt("VNĐ", cx + 26.f + static_cast<float>(vStr.size()) * 12.5f, kpiY + 47.f, 10.5, sf::Color(100, 116, 139), true);
-
-            drawTxt("Tổng số vé: " + std::to_string(p.tongSoVe) + " vé", cx + 18.f, kpiY + 72.f, 11, sf::Color(71, 85, 105), true);
-            drawRightTxt("69.6% tổng ca", cx + kpiW - 18.f, kpiY + 72.f, 11, sf::Color(148, 163, 184));
-
-            // 3 Seat Category Pills cleanly aligned without overlap
-            float pY = kpiY + 94.f;
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + 18.f, pY), sf::Vector2f(88.f, 22.f), 5.f, sf::Color(254, 249, 195), 1.f, sf::Color(253, 224, 71));
-            drawCenteredTxt("VIP: " + std::to_string(p.veVip), cx + 18.f + 44.f, pY + 11.f, 10.5, sf::Color(161, 98, 7), true);
-
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + 116.f, pY), sf::Vector2f(104.f, 22.f), 5.f, sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
-            drawCenteredTxt("Thường: " + std::to_string(p.veThuong), cx + 116.f + 52.f, pY + 11.f, 10.5, sf::Color(51, 65, 85), true);
-
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + 230.f, pY), sf::Vector2f(102.f, 22.f), 5.f, sf::Color(252, 231, 243), 1.f, sf::Color(249, 168, 212));
-            drawCenteredTxt("Sweetbox: " + std::to_string(p.veSweetbox), cx + 230.f + 51.f, pY + 11.f, 10.5, sf::Color(190, 24, 93), true);
+        // Card 3: Doanh thu F&B (real calculated percentage)
+        std::string fnbSub;
+        if (p.doanhThuFnb > 0 || p.soComboMonLe > 0) {
+            double pct = (p.tongDoanhThu > 0) ? (p.doanhThuFnb * 100.0 / p.tongDoanhThu) : 0.0;
+            char pctBuf[32];
+            std::snprintf(pctBuf, sizeof(pctBuf), "%.1f%% tổng ca", pct);
+            fnbSub = std::to_string(p.soComboMonLe) + " món  •  " + pctBuf;
+        } else {
+            fnbSub = "Chưa phát sinh F&B";
         }
+        drawKpiCard(2, "DOANH THU F&B", formatDongShort(p.doanhThuFnb), fnbSub, sf::Color(217, 119, 6), accentAmber);
 
-        // --- KPI Card 3: DOANH THU BẮP NƯỚC (F&B) ---
-        {
-            float cx = startX + 2.f * (kpiW + kpiGap);
-            RoundedRectRenderer::render(window, sf::Vector2f(cx, kpiY), sf::Vector2f(kpiW, kpiH), 10.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-            drawTxt("DOANH THU BẮP NƯỚC (F&B)", cx + 18.f, kpiY + 14.f, 11, sf::Color(100, 116, 139), true);
-
-            // Popcorn / Cup Sticker Badge
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + kpiW - 48.f, kpiY + 12.f), sf::Vector2f(32.f, 32.f), 8.f, sf::Color(254, 243, 199), 1.f, sf::Color(253, 230, 138));
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + kpiW - 38.f, kpiY + 21.f), sf::Vector2f(12.f, 14.f), 2.f, sf::Color::White, 1.3f, sf::Color(217, 119, 6));
-            sf::RectangleShape straw(sf::Vector2f(6.f, 1.5f));
-            straw.setPosition(cx + kpiW - 32.f, kpiY + 18.f);
-            straw.setFillColor(sf::Color(217, 119, 6));
-            window.draw(straw);
-
-            std::string fStr = formatDotNumber(p.doanhThuFnb);
-            drawTxt(fStr, cx + 18.f, kpiY + 38.f, 22, sf::Color(217, 119, 6), true);
-            drawTxt("VNĐ", cx + 26.f + static_cast<float>(fStr.size()) * 12.5f, kpiY + 47.f, 10.5, sf::Color(100, 116, 139), true);
-
-            drawTxt(std::to_string(p.soComboMonLe) + " combo / món lẻ", cx + 18.f, kpiY + 80.f, 11, sf::Color(100, 116, 139));
-            drawRightTxt("30.4% tổng ca", cx + kpiW - 18.f, kpiY + 80.f, 11, sf::Color(148, 163, 184));
-
-            // Progress bar
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + 18.f, kpiY + 108.f), sf::Vector2f(kpiW - 36.f, 5.f), 2.5f, sf::Color(226, 232, 240));
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + 18.f, kpiY + 108.f), sf::Vector2f((kpiW - 36.f) * 0.34f, 5.f), 2.5f, sf::Color(245, 158, 11));
-        }
-
-        // --- KPI Card 4: VOUCHER / GIẢM GIÁ ---
-        {
-            float cx = startX + 3.f * (kpiW + kpiGap);
-            RoundedRectRenderer::render(window, sf::Vector2f(cx, kpiY), sf::Vector2f(kpiW, kpiH), 10.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-            drawTxt("VOUCHER / GIẢM GIÁ", cx + 18.f, kpiY + 14.f, 11, sf::Color(100, 116, 139), true);
-
-            // Discount Tag Sticker Badge
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + kpiW - 48.f, kpiY + 12.f), sf::Vector2f(32.f, 32.f), 8.f, sf::Color(255, 241, 242), 1.f, sf::Color(254, 205, 211));
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + kpiW - 40.f, kpiY + 21.f), sf::Vector2f(16.f, 13.f), 3.f, sf::Color::White, 1.3f, sf::Color(225, 29, 72));
-            sf::CircleShape tagHole(1.8f);
-            tagHole.setFillColor(sf::Color(225, 29, 72));
-            tagHole.setPosition(cx + kpiW - 37.f, kpiY + 25.f);
-            window.draw(tagHole);
-
-            std::string vcStr = "-" + formatDotNumber(p.voucherGiamGia);
-            drawTxt(vcStr, cx + 18.f, kpiY + 38.f, 22, sf::Color(225, 29, 72), true);
-            drawTxt("VNĐ", cx + 26.f + static_cast<float>(vcStr.size()) * 12.2f, kpiY + 47.f, 10.5, sf::Color(100, 116, 139), true);
-
-            drawTxt(std::to_string(p.soLuotVoucher) + " lượt voucher & điểm", cx + 18.f, kpiY + 80.f, 11, sf::Color(100, 116, 139));
-
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + kpiW - 102.f, kpiY + 77.f), sf::Vector2f(84.f, 22.f), 6.f, sf::Color(255, 241, 242));
-            drawCenteredTxt("Đã đối soát", cx + kpiW - 60.f, kpiY + 88.f, 10, sf::Color(225, 29, 72), true);
-
-            // Progress bar
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + 18.f, kpiY + 108.f), sf::Vector2f(kpiW - 36.f, 5.f), 2.5f, sf::Color(226, 232, 240));
-            RoundedRectRenderer::render(window, sf::Vector2f(cx + 18.f, kpiY + 108.f), sf::Vector2f((kpiW - 36.f) * 0.48f, 5.f), 2.5f, sf::Color(244, 63, 94));
-        }
+        // Card 4: Voucher / Giảm giá
+        std::string vcVal = (p.voucherGiamGia > 0) ? ("-" + formatDongShort(p.voucherGiamGia)) : "0 đ";
+        std::string vcSub = (p.soLuotVoucher > 0) ? (std::to_string(p.soLuotVoucher) + " lượt áp dụng") : "Không áp dụng";
+        drawKpiCard(3, "VOUCHER / GIẢM GIÁ", vcVal, vcSub, sf::Color(225, 29, 72), p.voucherGiamGia > 0 ? accentRed : textMuted);
 
         // -----------------------------------------------------------------
-        // 4. LEFT COLUMN (x = 268.f, w = 846.f)
+        // 3. MAIN 2-COLUMN BODY (y = 254 .. viewH - 16)
         // -----------------------------------------------------------------
-        float leftW = 846.f;
+        float bodyY = 254.f;
+        float bodyH = std::max(500.f, viewH - bodyY - 16.f);
+        float colGap = 16.f;
+        float leftW = std::round((contentW - colGap) * 0.575f);
+        float rightX = startX + leftW + colGap;
+        float rightW = contentW - leftW - colGap;
 
-        // === 4.1 TOP LEFT CARD: BẢNG ĐỐI SOÁT PHƯƠNG THỨC THANH TOÁN (y = 278.f, h = 340.f) ===
-        float payCardY = 278.f;
-        float payCardH = 340.f;
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(startX, payCardY),
-            sf::Vector2f(leftW, payCardH),
-            10.f,
-            sf::Color::White,
-            1.f,
-            sf::Color(226, 232, 240)
-        );
+        float payCardH = std::round(bodyH * 0.565f);
+        float handCardY = bodyY + payCardH + 14.f;
+        float handCardH = std::max(210.f, bodyH - payCardH - 14.f);
 
-        // Wallet Sticker + Header Title
-        RoundedRectRenderer::render(window, sf::Vector2f(startX + 18.f, payCardY + 16.f), sf::Vector2f(20.f, 15.f), 3.f, sf::Color(224, 242, 254), 1.4f, sf::Color(2, 132, 199));
-        sf::CircleShape wSnap(2.f);
-        wSnap.setFillColor(sf::Color(2, 132, 199));
-        wSnap.setPosition(startX + 31.f, payCardY + 21.5f);
-        window.draw(wSnap);
+        // =================================================================
+        // 3.1 LEFT TOP: BẢNG ĐỐI SOÁT PHƯƠNG THỨC THANH TOÁN (4 clean cols)
+        // =================================================================
+        drawCard(startX, bodyY, leftW, payCardH, 12.f);
 
-        drawTxt("BẢNG ĐỐI SOÁT PHƯƠNG THỨC THANH TOÁN", startX + 46.f, payCardY + 14.f, 13.5, sf::Color(15, 23, 42), true);
+        drawTxt("Đối soát phương thức thanh toán", startX + 20.f, bodyY + 16.f, 17, textDark, true, leftW - 220.f);
 
-        bool isShiftBalanced = (p.chenhLech == 0);
-        std::string auditStatusStr = isShiftBalanced
-            ? "Trạng thái: 100% Khớp số liệu"
-            : ("Trạng thái: Lệch " + std::string(p.chenhLech > 0 ? "+" : "") + formatDongShort(p.chenhLech));
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(startX + leftW - 226.f, payCardY + 12.f),
-            sf::Vector2f(208.f, 24.f),
-            12.f,
-            isShiftBalanced ? sf::Color(220, 252, 231) : sf::Color(254, 243, 199),
-            1.f,
-            isShiftBalanced ? sf::Color(167, 243, 208) : sf::Color(253, 230, 138)
-        );
-        drawCenteredTxt(auditStatusStr, startX + leftW - 122.f, payCardY + 24.f, 10.5, isShiftBalanced ? sf::Color(21, 128, 61) : sf::Color(180, 83, 9), true);
+        bool isBalanced = (p.chenhLech == 0);
+        std::string balStr = isBalanced
+            ? "Khớp 100%"
+            : (std::string(p.chenhLech > 0 ? "Dư +" : "Thiếu ") + formatDongShort(p.chenhLech));
+        float balW = std::max(116.f, measureTxtW(balStr, 13, true) + 28.f);
+        sf::Color balBg = isBalanced ? sf::Color(220, 252, 231) : (p.chenhLech > 0 ? sf::Color(254, 243, 199) : sf::Color(254, 226, 226));
+        sf::Color balBr = isBalanced ? sf::Color(134, 239, 172) : (p.chenhLech > 0 ? sf::Color(252, 211, 77) : sf::Color(252, 165, 165));
+        sf::Color balFg = isBalanced ? accentGreen : (p.chenhLech > 0 ? accentAmber : accentRed);
+        RoundedRectRenderer::render(window, sf::Vector2f(startX + leftW - 20.f - balW, bodyY + 14.f), sf::Vector2f(balW, 28.f), 14.f, balBg, 1.f, balBr);
+        drawCenteredTxt(balStr, startX + leftW - 20.f - balW * 0.5f, bodyY + 28.f, 13, balFg, true, balW - 14.f);
 
-        // Table Header Bar (y = 326.f, h = 38.f)
-        float thY = payCardY + 48.f;
+        // Table Header Bar
+        float thY = bodyY + 54.f;
         float thH = 38.f;
         sf::RectangleShape thBg(sf::Vector2f(leftW - 2.f, thH));
         thBg.setPosition(startX + 1.f, thY);
         thBg.setFillColor(sf::Color(248, 250, 252));
         window.draw(thBg);
 
-        sf::RectangleShape thLineTop(sf::Vector2f(leftW - 2.f, 1.f));
-        thLineTop.setPosition(startX + 1.f, thY);
-        thLineTop.setFillColor(sf::Color(226, 232, 240));
-        window.draw(thLineTop);
+        sf::RectangleShape thTop(sf::Vector2f(leftW - 2.f, 1.f));
+        thTop.setPosition(startX + 1.f, thY);
+        thTop.setFillColor(sf::Color(226, 232, 240));
+        window.draw(thTop);
 
-        sf::RectangleShape thLineBot(sf::Vector2f(leftW - 2.f, 1.f));
-        thLineBot.setPosition(startX + 1.f, thY + thH);
-        thLineBot.setFillColor(sf::Color(226, 232, 240));
-        window.draw(thLineBot);
+        sf::RectangleShape thBot(sf::Vector2f(leftW - 2.f, 1.f));
+        thBot.setPosition(startX + 1.f, thY + thH);
+        thBot.setFillColor(sf::Color(226, 232, 240));
+        window.draw(thBot);
 
-        float col1X = startX + 18.f;       // PHƯƠNG THỨC
-        float col2CX = startX + 310.f;     // DOANH THU HT GHI NHẬN (Centered)
-        float col3CX = startX + 472.f;     // THỰC TẾ ĐẾM / SAO KÊ (Centered)
-        float col4CX = startX + 602.f;     // CHÊNH LỆCH (Centered)
-        float col5X = startX + 668.f;      // CHỨNG TỪ / GHI CHÚ
+        // 4 Clean Columns: Phương thức | Hệ thống | Thực tế | Chênh lệch
+        float cMethodX = startX + 20.f;
+        float cSysR = startX + std::round(leftW * 0.56f);
+        float cActR = startX + std::round(leftW * 0.78f);
+        float cDiffC = startX + std::round(leftW * 0.90f);
 
-        drawTxt("PHƯƠNG THỨC", col1X, thY + 11.f, 10.5, sf::Color(100, 116, 139), true);
-        drawCenteredTxt("DOANH THU HT GHI NHẬN", col2CX, thY + 19.f, 10.5, sf::Color(100, 116, 139), true);
-        drawCenteredTxt("THỰC TẾ ĐẾM / SAO KÊ", col3CX, thY + 19.f, 10.5, sf::Color(100, 116, 139), true);
-        drawCenteredTxt("CHÊNH LỆCH", col4CX, thY + 19.f, 10.5, sf::Color(100, 116, 139), true);
-        drawTxt("CHỨNG TỪ / GHI CHÚ", col5X, thY + 11.f, 10.5, sf::Color(100, 116, 139), true);
+        drawTxt("PHƯƠNG THỨC", cMethodX, thY + 10.f, 12, textMuted, true, leftW * 0.32f);
+        drawRightTxt("HỆ THỐNG", cSysR, thY + 10.f, 12, textMuted, true, leftW * 0.20f);
+        drawRightTxt("THỰC TẾ", cActR, thY + 10.f, 12, textMuted, true, leftW * 0.20f);
+        drawCenteredTxt("CHÊNH LỆCH", cDiffC, thY + 19.f, 12, textMuted, true, leftW * 0.18f);
 
-        struct PaymentAuditRow {
-            std::string title;
+        struct PayRow {
+            std::string name;
             std::string sub;
             long long sysAmt;
             long long actAmt;
-            std::string note;
-            int iconType; // 0: Cash, 1: QR, 2: Card
+            int icon;
+        };
+        std::vector<PayRow> payRows = {
+            {"Tiền mặt", "", p.tienMatHT, p.tienMatThucTe, 0},
+            {"Quét mã QR", p.soGdQR > 0 ? (std::to_string(p.soGdQR) + " giao dịch") : "", p.quetQrHT, p.quetQrThucTe, 1},
+            {"Thẻ POS", p.soGdCard > 0 ? (std::to_string(p.soGdCard) + " giao dịch") : "", p.caThePosHT, p.caThePosThucTe, 2}
         };
 
-        std::vector<PaymentAuditRow> payRows = {
-            {"Tiền mặt (Cash)", "Tiền giấy tại két",       p.tienMatHT,  p.tienMatThucTe,  "Đã đếm két tiền", 0},
-            {"Quét mã QR",      "VietQR, MoMo, VNPay",     p.quetQrHT,   p.quetQrThucTe,   "Ngân hàng báo có " + std::to_string(p.soGdQR) + " GD", 1},
-            {"Cà thẻ POS EDC",  "Visa, Mastercard, Napas", p.caThePosHT, p.caThePosThucTe, "Bill settlement kết ca EDC " + p.maEdc, 2}
-        };
-
-        float rowBaseY = thY + thH;
-        float payRowH = 66.f;
+        float footerH = 62.f;
+        float availRowsH = std::max(168.f, payCardH - (thY - bodyY + thH) - footerH - 8.f);
+        float rowH = std::min(76.f, availRowsH / 3.f);
+        float rowStartY = thY + thH;
 
         for (size_t i = 0; i < payRows.size(); ++i) {
-            float ry = rowBaseY + static_cast<float>(i) * payRowH;
+            float ry = rowStartY + static_cast<float>(i) * rowH;
             const auto& pr = payRows[i];
 
-            sf::RectangleShape rLine(sf::Vector2f(leftW - 36.f, 1.f));
-            rLine.setPosition(startX + 18.f, ry + payRowH);
-            rLine.setFillColor(sf::Color(241, 245, 249));
-            window.draw(rLine);
+            // Row divider
+            sf::RectangleShape div(sf::Vector2f(leftW - 40.f, 1.f));
+            div.setPosition(startX + 20.f, ry + rowH);
+            div.setFillColor(sf::Color(241, 245, 249));
+            window.draw(div);
 
-            // Method Icon Sticker
-            if (pr.iconType == 0) {
-                RoundedRectRenderer::render(window, sf::Vector2f(col1X, ry + 17.f), sf::Vector2f(32.f, 32.f), 8.f, sf::Color(220, 252, 231));
-                RoundedRectRenderer::render(window, sf::Vector2f(col1X + 7.f, ry + 27.f), sf::Vector2f(18.f, 12.f), 2.f, sf::Color::White, 1.3f, sf::Color(21, 128, 61));
-                sf::CircleShape cDot(2.2f);
-                cDot.setFillColor(sf::Color(21, 128, 61));
-                cDot.setPosition(col1X + 13.8f, ry + 30.8f);
-                window.draw(cDot);
-            } else if (pr.iconType == 1) {
-                RoundedRectRenderer::render(window, sf::Vector2f(col1X, ry + 17.f), sf::Vector2f(32.f, 32.f), 8.f, sf::Color(224, 242, 254));
-                RoundedRectRenderer::render(window, sf::Vector2f(col1X + 8.f, ry + 25.f), sf::Vector2f(6.f, 6.f), 1.f, sf::Color(2, 132, 199));
-                RoundedRectRenderer::render(window, sf::Vector2f(col1X + 18.f, ry + 25.f), sf::Vector2f(6.f, 6.f), 1.f, sf::Color(2, 132, 199));
-                RoundedRectRenderer::render(window, sf::Vector2f(col1X + 8.f, ry + 35.f), sf::Vector2f(6.f, 6.f), 1.f, sf::Color(2, 132, 199));
-                RoundedRectRenderer::render(window, sf::Vector2f(col1X + 18.f, ry + 35.f), sf::Vector2f(6.f, 6.f), 1.f, sf::Color(2, 132, 199));
+            // Clean icon badge
+            float icY = ry + (rowH - 34.f) * 0.5f;
+            if (pr.icon == 0) {
+                RoundedRectRenderer::render(window, sf::Vector2f(cMethodX, icY), sf::Vector2f(34.f, 34.f), 8.f, sf::Color(220, 252, 231));
+                RoundedRectRenderer::render(window, sf::Vector2f(cMethodX + 8.f, icY + 11.f), sf::Vector2f(18.f, 12.f), 2.f, sf::Color::White, 1.4f, accentGreen);
+                sf::CircleShape d(2.2f);
+                d.setFillColor(accentGreen);
+                d.setPosition(cMethodX + 14.8f, icY + 14.8f);
+                window.draw(d);
+            } else if (pr.icon == 1) {
+                RoundedRectRenderer::render(window, sf::Vector2f(cMethodX, icY), sf::Vector2f(34.f, 34.f), 8.f, sf::Color(224, 242, 254));
+                RoundedRectRenderer::render(window, sf::Vector2f(cMethodX + 9.f, icY + 9.f), sf::Vector2f(6.f, 6.f), 1.f, accentBlue);
+                RoundedRectRenderer::render(window, sf::Vector2f(cMethodX + 19.f, icY + 9.f), sf::Vector2f(6.f, 6.f), 1.f, accentBlue);
+                RoundedRectRenderer::render(window, sf::Vector2f(cMethodX + 9.f, icY + 19.f), sf::Vector2f(6.f, 6.f), 1.f, accentBlue);
+                RoundedRectRenderer::render(window, sf::Vector2f(cMethodX + 19.f, icY + 19.f), sf::Vector2f(6.f, 6.f), 1.f, accentBlue);
             } else {
-                RoundedRectRenderer::render(window, sf::Vector2f(col1X, ry + 17.f), sf::Vector2f(32.f, 32.f), 8.f, sf::Color(238, 242, 255));
-                RoundedRectRenderer::render(window, sf::Vector2f(col1X + 7.f, ry + 26.f), sf::Vector2f(18.f, 13.f), 2.f, sf::Color::White, 1.3f, sf::Color(79, 70, 229));
-                sf::RectangleShape cStripe(sf::Vector2f(18.f, 3.f));
-                cStripe.setPosition(col1X + 7.f, ry + 29.f);
-                cStripe.setFillColor(sf::Color(79, 70, 229));
-                window.draw(cStripe);
+                RoundedRectRenderer::render(window, sf::Vector2f(cMethodX, icY), sf::Vector2f(34.f, 34.f), 8.f, sf::Color(238, 242, 255));
+                RoundedRectRenderer::render(window, sf::Vector2f(cMethodX + 8.f, icY + 10.f), sf::Vector2f(18.f, 14.f), 2.f, sf::Color::White, 1.4f, sf::Color(79, 70, 229));
+                sf::RectangleShape st(sf::Vector2f(18.f, 3.f));
+                st.setPosition(cMethodX + 8.f, icY + 13.f);
+                st.setFillColor(sf::Color(79, 70, 229));
+                window.draw(st);
             }
 
-            drawTxt(pr.title, col1X + 42.f, ry + 15.f, 12.5, sf::Color(15, 23, 42), true);
-            drawTxt(pr.sub, col1X + 42.f, ry + 34.f, 10.5, sf::Color(148, 163, 184));
-
-            drawCenteredTxt(formatDongShort(pr.sysAmt), col2CX, ry + 33.f, 12.5, sf::Color(15, 23, 42), true);
-            drawCenteredTxt(formatDongShort(pr.actAmt), col3CX, ry + 33.f, 12.5, sf::Color(15, 23, 42), true);
-
-            // Chênh lệch pill
-            double rowDiff = pr.actAmt - pr.sysAmt;
-            if (std::abs(rowDiff) < 0.5) {
-                RoundedRectRenderer::render(
-                    window,
-                    sf::Vector2f(col4CX - 36.f, ry + 21.f),
-                    sf::Vector2f(72.f, 24.f),
-                    12.f,
-                    sf::Color(220, 252, 231),
-                    1.f,
-                    sf::Color(167, 243, 208)
-                );
-                // Crisp vector checkmark sticker before 0 đ
-                float iconCX = col4CX - 15.f;
-                float iconCY = ry + 32.f;
-                sf::RectangleShape ck1(sf::Vector2f(4.2f, 1.8f));
-                ck1.setRotation(45.f);
-                ck1.setPosition(iconCX - 4.f, iconCY);
-                ck1.setFillColor(sf::Color(21, 128, 61));
-                sf::RectangleShape ck2(sf::Vector2f(7.5f, 1.8f));
-                ck2.setRotation(-50.f);
-                ck2.setPosition(iconCX - 1.f, iconCY + 3.f);
-                ck2.setFillColor(sf::Color(21, 128, 61));
-                window.draw(ck1);
-                window.draw(ck2);
-                drawTxt("0 đ", iconCX + 7.f, ry + 25.5f, 11, sf::Color(21, 128, 61), true);
+            if (pr.sub.empty()) {
+                drawTxt(pr.name, cMethodX + 46.f, ry + rowH * 0.5f - 10.f, 15, textDark, true, leftW * 0.30f);
             } else {
-                bool isPositive = (rowDiff > 0);
-                sf::Color bgCol = isPositive ? sf::Color(254, 243, 199) : sf::Color(254, 226, 226);
-                sf::Color brCol = isPositive ? sf::Color(253, 230, 138) : sf::Color(254, 202, 202);
-                sf::Color txCol = isPositive ? sf::Color(180, 83, 9) : sf::Color(220, 38, 38);
-                RoundedRectRenderer::render(
-                    window,
-                    sf::Vector2f(col4CX - 45.f, ry + 21.f),
-                    sf::Vector2f(90.f, 24.f),
-                    12.f,
-                    bgCol,
-                    1.f,
-                    brCol
-                );
-                std::string diffStr = (isPositive ? "+" : "") + formatDongShort(rowDiff);
-                drawCenteredTxt(diffStr, col4CX, ry + 33.f, 11, txCol, true);
+                drawTxt(pr.name, cMethodX + 46.f, ry + rowH * 0.5f - 19.f, 15, textDark, true, leftW * 0.30f);
+                drawTxt(pr.sub, cMethodX + 46.f, ry + rowH * 0.5f + 4.f, 12, textMuted, false, leftW * 0.30f);
             }
 
-            drawTxt(pr.note, col5X, ry + 25.f, 11, sf::Color(100, 116, 139));
+            drawRightTxt(formatDongShort(pr.sysAmt), cSysR, ry + rowH * 0.5f - 10.f, 15, textDark, true, leftW * 0.20f);
+            drawRightTxt(formatDongShort(pr.actAmt), cActR, ry + rowH * 0.5f - 10.f, 15, textDark, true, leftW * 0.20f);
+
+            long long rowDiff = pr.actAmt - pr.sysAmt;
+            sf::Color pBg = (rowDiff == 0) ? sf::Color(220, 252, 231) : (rowDiff > 0 ? sf::Color(254, 243, 199) : sf::Color(254, 226, 226));
+            sf::Color pBr = (rowDiff == 0) ? sf::Color(134, 239, 172) : (rowDiff > 0 ? sf::Color(252, 211, 77) : sf::Color(252, 165, 165));
+            sf::Color pFg = (rowDiff == 0) ? accentGreen : (rowDiff > 0 ? accentAmber : accentRed);
+            std::string dStr = (rowDiff == 0) ? "0 đ" : ((rowDiff > 0 ? "+" : "") + formatDongShort(rowDiff));
+            float pillW = std::min(leftW * 0.18f, std::max(76.f, measureTxtW(dStr, 13, true) + 22.f));
+            RoundedRectRenderer::render(window, sf::Vector2f(cDiffC - pillW * 0.5f, ry + (rowH - 28.f) * 0.5f), sf::Vector2f(pillW, 28.f), 14.f, pBg, 1.f, pBr);
+            drawCenteredTxt(dStr, cDiffC, ry + rowH * 0.5f, 13, pFg, true, pillW - 12.f);
         }
 
-        // Table Footer Summary Row (y = 562.f, h = 54.f)
-        float tfY = rowBaseY + 3.f * payRowH;
-        float tfH = payCardH - (tfY - payCardY) - 2.f;
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(startX + 2.f, tfY),
-            sf::Vector2f(leftW - 4.f, tfH),
-            8.f,
-            sf::Color(248, 250, 252)
-        );
-        drawTxt("TỔNG CỘNG DOANH THU", col1X, tfY + 18.f, 12, sf::Color(15, 23, 42), true);
-        drawCenteredTxt(formatDongShort(p.tongDoanhThu), col2CX, tfY + 26.f, 13, sf::Color(2, 132, 199), true);
-        drawCenteredTxt(formatDongShort(p.tienThucTe), col3CX, tfY + 26.f, 13, sf::Color(2, 132, 199), true);
-        if (std::abs(p.chenhLech) < 0.5) {
-            drawCenteredTxt("0 đ (Trùng khớp)", col4CX, tfY + 26.f, 11.5, sf::Color(21, 128, 61), true);
-        } else {
-            std::string st = formatDongShort(p.chenhLech) + (p.chenhLech > 0 ? " (Dư)" : " (Thiếu)");
-            drawCenteredTxt(st, col4CX, tfY + 26.f, 11.5, sf::Color(220, 38, 38), true);
+        // Total Footer Row
+        float tfY = bodyY + payCardH - footerH;
+        RoundedRectRenderer::render(window, sf::Vector2f(startX + 4.f, tfY), sf::Vector2f(leftW - 8.f, footerH - 4.f), 8.f, sf::Color(248, 250, 252));
+        drawTxt("Tổng cộng", cMethodX, tfY + 18.f, 16, textDark, true, leftW * 0.30f);
+        drawRightTxt(formatDongShort(p.tongDoanhThu), cSysR, tfY + 18.f, 16, accentBlue, true, leftW * 0.21f);
+        drawRightTxt(formatDongShort(p.tienThucTe), cActR, tfY + 18.f, 16, accentBlue, true, leftW * 0.21f);
+        std::string totDiffStr = (p.chenhLech == 0) ? "Khớp 0 đ" : ((p.chenhLech > 0 ? "+" : "") + formatDongShort(p.chenhLech));
+        drawCenteredTxt(totDiffStr, cDiffC, tfY + 29.f, 14, isBalanced ? accentGreen : accentRed, true, leftW * 0.18f);
+
+        // =================================================================
+        // 3.2 LEFT BOTTOM: BÀN GIAO & PHÊ DUYỆT CA
+        // =================================================================
+        drawCard(startX, handCardY, leftW, handCardH, 12.f);
+
+        drawTxt("Bàn giao & Phê duyệt ca", startX + 20.f, handCardY + 16.f, 17, textDark, true, leftW * 0.55f);
+
+        // Show concise context hint on top right of Handover card only when relevant
+        std::string rightHint;
+        sf::Color hintColor = textMuted;
+        if (p.trangThai == "DaDuyet") {
+            rightHint = !p.thoiGianDuyet.empty() ? ("Đã duyệt • " + p.thoiGianDuyet) : "Ca đã được duyệt";
+            hintColor = accentGreen;
+        } else if (currentUserRole != "Admin") {
+            rightHint = "Chỉ Admin được duyệt ca";
+            hintColor = accentAmber;
+        } else if (p.daKhoa) {
+            rightHint = "Đã khóa bàn giao • Chờ duyệt";
+            hintColor = accentBlue;
+        } else if (p.trangThai == "DangLam") {
+            rightHint = "Chờ thu ngân chốt ca";
+            hintColor = accentAmber;
         }
-        drawTxt("3 nguồn thanh toán", col5X, tfY + 18.f, 11.5, sf::Color(51, 65, 85), true);
-
-        // -----------------------------------------------------------------
-        // 5. RIGHT COLUMN (x = 1128.f, w = 582.f)
-        // -----------------------------------------------------------------
-        float rightX = startX + leftW + 14.f; // 1128.f
-        float rightW = contentW - leftW - 14.f; // 582.f
-
-        // === 5.1 TOP RIGHT CARD: BÁN THEO SUẤT CHIẾU TRONG CA (y = 278.f, h = 414.f) ===
-        float stCardY = 278.f;
-        float stCardH = 414.f;
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(rightX, stCardY),
-            sf::Vector2f(rightW, stCardH),
-            10.f,
-            sf::Color::White,
-            1.f,
-            sf::Color(226, 232, 240)
-        );
-
-        // Clapperboard Sticker + Title
-        RoundedRectRenderer::render(window, sf::Vector2f(rightX + 18.f, stCardY + 15.f), sf::Vector2f(18.f, 15.f), 2.f, sf::Color(224, 242, 254), 1.3f, sf::Color(2, 132, 199));
-        sf::RectangleShape clapTop(sf::Vector2f(18.f, 4.f));
-        clapTop.setPosition(rightX + 18.f, stCardY + 15.f);
-        clapTop.setFillColor(sf::Color(2, 132, 199));
-        window.draw(clapTop);
-
-        drawTxt("BÁN THEO SUẤT CHIẾU TRONG CA", rightX + 44.f, stCardY + 14.f, 13.5, sf::Color(15, 23, 42), true);
-        std::string movieCountStr = std::to_string(p.mvStats.size()) + " tựa phim";
-        drawRightTxt(movieCountStr, rightX + rightW - 18.f, stCardY + 16.f, 11.5, sf::Color(100, 116, 139));
-
-        std::vector<AdminShiftMovieStat> mvStats = p.mvStats;
-        if (mvStats.empty()) {
-            mvStats = {
-                {"Không có giao dịch vé", "0 suất  •  0 vé", "0 đ", "0% vé", false}
-            };
+        if (!rightHint.empty()) {
+            drawRightTxt(rightHint, startX + leftW - 20.f, handCardY + 19.f, 13, hintColor, true, leftW * 0.42f);
         }
 
-        float mvStartY = stCardY + 46.f;
-        float mvH = 52.f;
-        float mvGap = 8.f;
+        float innerX = startX + 20.f;
+        float innerW = leftW - 40.f;
+        float fieldGap = 16.f;
+        float fieldW = (innerW - fieldGap) * 0.5f;
 
-        for (size_t i = 0; i < mvStats.size(); ++i) {
-            float my = mvStartY + static_cast<float>(i) * (mvH + mvGap);
-            RoundedRectRenderer::render(
-                window,
-                sf::Vector2f(rightX + 18.f, my),
-                sf::Vector2f(rightW - 36.f, mvH),
-                8.f,
-                sf::Color(248, 250, 252),
-                1.f,
-                sf::Color(241, 245, 249)
-            );
+        drawTxt("Nhân viên nhận ca", innerX, handCardY + 58.f, 13, textBody, true, fieldW);
+        drawTxt("Mã PIN quản lý", innerX + fieldW + fieldGap, handCardY + 58.f, 13, textBody, true, fieldW);
 
-            drawTxt(mvStats[i].title, rightX + 32.f, my + 8.f, 12.5, sf::Color(15, 23, 42), true);
-            drawTxt(mvStats[i].detail, rightX + 32.f, my + 28.f, 11, sf::Color(71, 85, 105));
+        // Update interactive enablement based on shift status & role
+        bool isAdmin = (currentUserRole == "Admin");
+        bool canHandover = (!shiftActionInProgress && p.trangThai != "DaDuyet" && p.trangThai != "DangLam" && !p.daKhoa);
+        bool canApprove = (!shiftActionInProgress && isAdmin && (p.trangThai == "ChoDuyet" || p.trangThai == "YeuCauDieuChinh"));
+        bool canReject = (!shiftActionInProgress && isAdmin && p.trangThai == "ChoDuyet");
 
-            drawRightTxt(mvStats[i].revenue, rightX + rightW - 32.f, my + 8.f, 12.5, sf::Color(15, 23, 42), true);
-            drawRightTxt(
-                mvStats[i].share,
-                rightX + rightW - 32.f,
-                my + 28.f,
-                10.5,
-                mvStats[i].highlightShare ? sf::Color(22, 163, 74) : sf::Color(100, 116, 139),
-                mvStats[i].highlightShare
-            );
-        }
-
-        // Best-Selling F&B Sub-Section inside Top Right Card (y = 572.f)
-        float fnbSecY = stCardY + 294.f;
-        drawTxt("BẮP NƯỚC BÁN CHẠY NHẤT TRONG CA:", rightX + 18.f, fnbSecY, 11, sf::Color(100, 116, 139), true);
-
-        std::vector<AdminTopFnbStat> topFnbs = p.topFnbs;
-        if (topFnbs.empty()) {
-            topFnbs = {
-                {"0 phần", "Không có F&B"},
-                {"0 phần", "Không có F&B"},
-                {"0 phần", "Không có F&B"}
-            };
-        }
-
-        float fCardY = fnbSecY + 24.f;
-        float fCardH = 60.f;
-        float fCardGap = 12.f;
-        float fCardW = (rightW - 36.f - 2.f * fCardGap) / 3.f; // 174.f
-
-        for (size_t i = 0; i < topFnbs.size(); ++i) {
-            float fx = rightX + 18.f + static_cast<float>(i) * (fCardW + fCardGap);
-            RoundedRectRenderer::render(
-                window,
-                sf::Vector2f(fx, fCardY),
-                sf::Vector2f(fCardW, fCardH),
-                8.f,
-                sf::Color(254, 252, 232),
-                1.f,
-                sf::Color(254, 240, 138)
-            );
-            drawCenteredTxt(topFnbs[i].qty, fx + fCardW * 0.5f, fCardY + 20.f, 13, sf::Color(180, 83, 9), true);
-            drawCenteredTxt(topFnbs[i].name, fx + fCardW * 0.5f, fCardY + 41.f, 11, sf::Color(100, 116, 139));
-        }
-
-        // === 5.2 BOTTOM RIGHT CARD: XÁC NHẬN CHỐT CA & BÀN GIAO (y = 702.f, h = 256.f) ===
-        float cfCardY = 702.f;
-        float cfCardH = 256.f;
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(rightX, cfCardY),
-            sf::Vector2f(rightW, cfCardH),
-            10.f,
-            sf::Color::White,
-            1.f,
-            sf::Color(226, 232, 240)
-        );
-
-        // Shield Check Sticker + Title
-        sf::CircleShape shCir(9.f);
-        shCir.setFillColor(sf::Color(220, 252, 231));
-        shCir.setOutlineThickness(1.3f);
-        shCir.setOutlineColor(sf::Color(22, 163, 74));
-        shCir.setPosition(rightX + 18.f, cfCardY + 13.f);
-        window.draw(shCir);
-        {
-            sf::RectangleShape ck1(sf::Vector2f(4.f, 1.8f));
-            ck1.setRotation(45.f);
-            ck1.setPosition(rightX + 23.5f, cfCardY + 20.5f);
-            ck1.setFillColor(sf::Color(21, 128, 61));
-            sf::RectangleShape ck2(sf::Vector2f(7.5f, 1.8f));
-            ck2.setRotation(-50.f);
-            ck2.setPosition(rightX + 26.3f, cfCardY + 23.3f);
-            ck2.setFillColor(sf::Color(21, 128, 61));
-            window.draw(ck1);
-            window.draw(ck2);
-        }
-
-        drawTxt("XÁC NHẬN CHỐT CA & BÀN GIAO", rightX + 44.f, cfCardY + 14.f, 13.5, sf::Color(15, 23, 42), true);
-
-        drawTxt("Ghi chú ca làm việc:", rightX + 18.f, cfCardY + 42.f, 11, sf::Color(100, 116, 139));
-        drawRightTxt("Tất cả số liệu khớp", rightX + rightW - 18.f, cfCardY + 42.f, 11, sf::Color(22, 163, 74), true);
-
-        // Note Box
-        float noteY = cfCardY + 62.f;
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(rightX + 18.f, noteY),
-            sf::Vector2f(rightW - 36.f, 46.f),
-            6.f,
-            sf::Color(248, 250, 252),
-            1.f,
-            sf::Color(226, 232, 240)
-        );
-        drawTxt("Ca sáng vận hành ổn định, không có sự cố kỹ thuật, két tiền mặt và biên lai thẻ POS", rightX + 28.f, noteY + 7.f, 11, sf::Color(30, 41, 59));
-        drawTxt("trùng khớp 100%.", rightX + 28.f, noteY + 25.f, 11, sf::Color(30, 41, 59));
-
-        // Form Labels
-        drawTxt("Nhân viên nhận ca sau:", rightX + 18.f, cfCardY + 116.f, 11, sf::Color(100, 116, 139));
-        drawTxt("Mã PIN Quản lý duyệt:", rightX + 342.f, cfCardY + 116.f, 11, sf::Color(100, 116, 139));
+        if (btnAdminCashierHandover) btnAdminCashierHandover->setEnabled(canHandover);
+        if (btnAdminManagerApprove) btnAdminManagerApprove->setEnabled(canApprove);
+        if (btnAdminManagerReject) btnAdminManagerReject->setEnabled(canReject);
 
         if (adminNextCashierDropdown) adminNextCashierDropdown->draw(window);
         if (inputAdminManagerPin) inputAdminManagerPin->draw(window);
+
+        // Inline operation feedback / validation banner (shown only when non-empty)
+        float bannerY = handCardY + 142.f;
+        if (!shiftStatusBannerMsg.empty()) {
+            sf::Color bBg = shiftStatusBannerIsError ? sf::Color(254, 242, 242) : sf::Color(240, 253, 244);
+            sf::Color bBr = shiftStatusBannerIsError ? sf::Color(252, 165, 165) : sf::Color(134, 239, 172);
+            sf::Color bFg = shiftStatusBannerIsError ? accentRed : accentGreen;
+            RoundedRectRenderer::render(window, sf::Vector2f(innerX, bannerY), sf::Vector2f(innerW, 34.f), 8.f, bBg, 1.f, bBr);
+            drawTxt(shiftStatusBannerMsg, innerX + 14.f, bannerY + 7.f, 13, bFg, true, innerW - 28.f);
+        } else if (p.chenhLech != 0 && p.trangThai != "DaDuyet") {
+            RoundedRectRenderer::render(window, sf::Vector2f(innerX, bannerY), sf::Vector2f(innerW, 34.f), 8.f, sf::Color(255, 251, 235), 1.f, sf::Color(253, 230, 138));
+            drawTxt("Lưu ý: Ca có chênh lệch " + formatDongShort(p.chenhLech) + ", cần kiểm tra trước khi duyệt.", innerX + 14.f, bannerY + 7.f, 13, accentAmber, false, innerW - 28.f);
+        }
 
         if (btnAdminCashierHandover) btnAdminCashierHandover->draw(window);
         if (btnAdminManagerApprove) btnAdminManagerApprove->draw(window);
         if (btnAdminManagerReject) btnAdminManagerReject->draw(window);
 
+        // =================================================================
+        // 3.3 RIGHT FULL-HEIGHT CARD: DOANH THU THEO SUẤT CHIẾU & F&B
+        // =================================================================
+        drawCard(rightX, bodyY, rightW, bodyH, 12.f);
+
+        // --- Top Section: Doanh thu theo suất chiếu ---
+        drawTxt("Doanh thu theo suất chiếu", rightX + 20.f, bodyY + 16.f, 17, textDark, true, rightW - 130.f);
+        if (!p.mvStats.empty()) {
+            drawRightTxt(std::to_string(p.mvStats.size()) + " phim", rightX + rightW - 20.f, bodyY + 19.f, 13, textMuted, true, 90.f);
+        }
+
+        float fnbSectionH = std::max(210.f, std::round(bodyH * 0.34f));
+        float mvAreaBottom = bodyY + bodyH - fnbSectionH - 12.f;
+        float mvY = bodyY + 54.f;
+        float mvRowH = 62.f;
+        float mvGap = 10.f;
+
+        if (p.mvStats.empty()) {
+            RoundedRectRenderer::render(window, sf::Vector2f(rightX + 20.f, mvY), sf::Vector2f(rightW - 40.f, 84.f), 10.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
+            drawCenteredTxt(
+                p.doanhThuVe > 0 ? ("Tổng doanh thu vé: " + formatDongShort(p.doanhThuVe)) : "Chưa có giao dịch vé trong ca",
+                rightX + rightW * 0.5f,
+                mvY + 32.f,
+                15,
+                textDark,
+                true,
+                rightW - 64.f
+            );
+            drawCenteredTxt(
+                p.doanhThuVe > 0 ? "Không có chi tiết vé theo từng suất chiếu." : "Dữ liệu suất chiếu sẽ cập nhật khi phát sinh bán vé.",
+                rightX + rightW * 0.5f,
+                mvY + 58.f,
+                13,
+                textMuted,
+                false,
+                rightW - 64.f
+            );
+        } else {
+            int maxMovies = std::max(1, static_cast<int>((mvAreaBottom - mvY - 22.f) / (mvRowH + mvGap)));
+            size_t displayCount = std::min(p.mvStats.size(), static_cast<size_t>(maxMovies));
+            for (size_t i = 0; i < displayCount; ++i) {
+                float my = mvY + static_cast<float>(i) * (mvRowH + mvGap);
+                RoundedRectRenderer::render(window, sf::Vector2f(rightX + 20.f, my), sf::Vector2f(rightW - 40.f, mvRowH), 10.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
+
+                float titleMaxW = rightW - 210.f;
+                drawTxt(p.mvStats[i].title, rightX + 34.f, my + 8.f, 15, textDark, true, titleMaxW);
+                drawTxt(p.mvStats[i].detail, rightX + 34.f, my + 34.f, 13, textMuted, false, titleMaxW);
+
+                drawRightTxt(p.mvStats[i].revenue, rightX + rightW - 34.f, my + 8.f, 15, textDark, true, 150.f);
+                drawRightTxt(p.mvStats[i].share, rightX + rightW - 34.f, my + 34.f, 13, p.mvStats[i].highlightShare ? accentGreen : textMuted, p.mvStats[i].highlightShare, 150.f);
+            }
+            if (p.mvStats.size() > displayCount) {
+                float moreY = mvY + static_cast<float>(displayCount) * (mvRowH + mvGap);
+                drawTxt("+" + std::to_string(p.mvStats.size() - displayCount) + " phim khác trong ca", rightX + 24.f, moreY, 13, textMuted, false, rightW - 48.f);
+            }
+        }
+
+        // --- Divider & Bottom Section: Thống kê F&B ---
+        float fnbTopY = bodyY + bodyH - fnbSectionH;
+        sf::RectangleShape secDiv(sf::Vector2f(rightW - 40.f, 1.f));
+        secDiv.setPosition(rightX + 20.f, fnbTopY);
+        secDiv.setFillColor(sf::Color(226, 232, 240));
+        window.draw(secDiv);
+
+        drawTxt("Bắp nước (F&B)", rightX + 20.f, fnbTopY + 14.f, 17, textDark, true, rightW * 0.50f);
+        if (p.soComboMonLe > 0 || p.doanhThuFnb > 0) {
+            drawRightTxt(std::to_string(p.soComboMonLe) + " phần  •  " + formatDongShort(p.doanhThuFnb), rightX + rightW - 20.f, fnbTopY + 17.f, 13, accentAmber, true, rightW * 0.46f);
+        }
+
+        float fListY = fnbTopY + 52.f;
+        if (p.topFnbs.empty()) {
+            RoundedRectRenderer::render(window, sf::Vector2f(rightX + 20.f, fListY), sf::Vector2f(rightW - 40.f, 74.f), 10.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
+            drawCenteredTxt("Chưa phát sinh giao dịch F&B trong ca", rightX + rightW * 0.5f, fListY + 37.f, 14, textMuted, false, rightW - 64.f);
+        } else {
+            float fRowH = 42.f;
+            float fRowGap = 8.f;
+            int maxFnbs = std::max(1, static_cast<int>((bodyY + bodyH - fListY - 14.f) / (fRowH + fRowGap)));
+            size_t showFnbs = std::min(p.topFnbs.size(), static_cast<size_t>(maxFnbs));
+            for (size_t i = 0; i < showFnbs; ++i) {
+                float fy = fListY + static_cast<float>(i) * (fRowH + fRowGap);
+                RoundedRectRenderer::render(window, sf::Vector2f(rightX + 20.f, fy), sf::Vector2f(rightW - 40.f, fRowH), 8.f, sf::Color(255, 251, 235), 1.f, sf::Color(253, 230, 138));
+                drawTxt(p.topFnbs[i].name, rightX + 34.f, fy + 10.f, 14, textDark, true, rightW - 190.f);
+                drawRightTxt(p.topFnbs[i].qty, rightX + rightW - 34.f, fy + 10.f, 14, accentAmber, true, 120.f);
+            }
+        }
+
+        renderShiftPickerModal();
         return;
     }
 
     // =========================================================================================
-    // MODE B: STAFF SHIFT REPORT & AUDIT HISTORY VIEW (media_1795195645330_f67074fa.jpg)
+    // MODE B: STAFF SHIFT AUDIT & ADMIN HISTORY SUBVIEW
     // =========================================================================================
-    float startX = sidebarWidth + 24.f; // 274.f
-    float contentW = 1728.f - startX - 24.f; // 1430.f
-
-    // 1. TOP HEADER BAR (White Bar y = 0..60)
-    float topH = 60.f;
-    sf::RectangleShape topBar(sf::Vector2f(contentAreaW, topH));
-    topBar.setPosition(sidebarWidth, 0.f);
-    topBar.setFillColor(sf::Color::White);
-    window.draw(topBar);
-
-    sf::RectangleShape topBorder(sf::Vector2f(contentAreaW, 1.f));
-    topBorder.setPosition(sidebarWidth, topH - 1.f);
-    topBorder.setFillColor(sf::Color(226, 232, 240));
-    window.draw(topBorder);
-
-    // Left Logo & Title inside Top Bar
-    RoundedRectRenderer::render(window, sf::Vector2f(startX, 11.f), sf::Vector2f(38.f, 38.f), 10.f, sf::Color(14, 165, 233));
-    RoundedRectRenderer::render(window, sf::Vector2f(startX + 9.f, 19.f), sf::Vector2f(20.f, 22.f), 2.f, sf::Color::White);
-    RoundedRectRenderer::render(window, sf::Vector2f(startX + 13.f, 22.f), sf::Vector2f(12.f, 7.f), 1.f, sf::Color(14, 165, 233));
-    RoundedRectRenderer::render(window, sf::Vector2f(startX + 13.f, 31.f), sf::Vector2f(12.f, 7.f), 1.f, sf::Color(14, 165, 233));
-
-    drawTxt("CINESTAR", startX + 48.f, 11.f, 15, sf::Color(15, 23, 42), true);
-    drawTxt("CINEMA & POS SYSTEM", startX + 48.f, 32.f, 9, sf::Color(14, 165, 233), true);
-
-    sf::RectangleShape bDiv(sf::Vector2f(1.f, 28.f));
-    bDiv.setPosition(startX + 188.f, 16.f);
-    bDiv.setFillColor(sf::Color(226, 232, 240));
-    window.draw(bDiv);
-
-    // Breadcrumb
-    drawTxt("Bảng điều khiển   ›   Nghiệp vụ quầy   ›", startX + 206.f, 22.f, 11.5, sf::Color(100, 116, 139));
-    drawTxt("Báo cáo doanh thu & Chốt ca trực", startX + 432.f, 22.f, 11.5, sf::Color(2, 132, 199), true);
-
-    // Right Profile Pill
-    float profX = 1728.f - 284.f;
-    RoundedRectRenderer::render(
-        window,
-        sf::Vector2f(profX, 8.f),
-        sf::Vector2f(260.f, 44.f),
-        22.f,
-        sf::Color(248, 250, 252),
-        1.f,
-        sf::Color(226, 232, 240)
-    );
-    std::string activeCashier = !currentUserName.empty() ? currentUserName : (currentUserId == "U002" ? "Phạm Như Anh Thư" : (currentUserId == "U001" ? "Lê Minh Tuấn" : "Nguyễn Văn A"));
+    std::string activeCashier = !currentUserName.empty() ? currentUserName : currentUserId;
     for (const auto& u : staffUserList) {
         if (u.maNguoiDung == currentUserId && !u.hoTen.empty()) {
             activeCashier = u.hoTen;
             break;
         }
     }
-    std::string cashierInitials = "NV";
-    if (!activeCashier.empty()) {
-        std::stringstream ss(activeCashier);
-        std::string w;
-        std::vector<std::string> words;
-        while (ss >> w) words.push_back(w);
-        if (words.size() >= 2) {
-            cashierInitials = std::string(1, words.front()[0]) + std::string(1, words.back()[0]);
-        } else if (!words.empty()) {
-            cashierInitials = words[0].substr(0, std::min<size_t>(2, words[0].size()));
-        }
-    }
 
-    sf::CircleShape ptAvatar(16.f);
-    ptAvatar.setFillColor(sf::Color(2, 132, 199));
-    ptAvatar.setPosition(profX + 8.f, 14.f);
-    window.draw(ptAvatar);
-    drawCenteredTxt(cashierInitials, profX + 24.f, 30.f, 11, sf::Color::White, true);
+    // 1. Clean Unified Header Card (y = 16, h = 76)
+    float hdrY = 16.f;
+    float hdrH = 76.f;
+    drawCard(startX, hdrY, contentW, hdrH, 12.f);
 
-    drawTxt((currentUserRole == "Admin") ? "Vai trò: Quản trị viên" : "Vai trò: Nhân viên", profX + 50.f, 13.f, 10, sf::Color(2, 132, 199), true);
-    drawTxt("Xin chào, ", profX + 50.f, 28.f, 10.5, sf::Color(71, 85, 105));
-    drawTxt(activeCashier, profX + 104.f, 28.f, 10.5, sf::Color(15, 23, 42), true);
+    bool isAdminHistory = (currentUserRole == "Admin" || currentUserRole == "Khách");
+    bool hasOpenShift = (!isAdminHistory && !currentShiftId.empty() && !shiftIsClosed);
+    std::string shortOpenTime = currentShiftStartTime.size() >= 5 ? currentShiftStartTime.substr(0, 5) : currentShiftStartTime;
+    // +22% font size ONLY for Staff Shift Report (Admin History stays unchanged)
+    auto sfSz = [&](unsigned int sz) -> unsigned int {
+        return isAdminHistory ? sz : static_cast<unsigned int>(std::round(static_cast<float>(sz) * 1.22f));
+    };
 
-    // 2. TITLE & ACTION BUTTONS (y = 78.f)
-    drawTxt("CHỐT CA & ĐỐI SOÁT DOANH THU", startX, 78.f, 20, sf::Color(15, 23, 42), true);
-
-    RoundedRectRenderer::render(
-        window,
-        sf::Vector2f(startX + 438.f, 80.f),
-        sf::Vector2f(104.f, 26.f),
-        6.f,
-        sf::Color(224, 242, 254),
-        1.f,
-        sf::Color(186, 230, 253)
+    drawTxt(isAdminHistory ? "Lịch sử các ca trực" : "Chốt ca & Đối soát quỹ", startX + 22.f, hdrY + 10.f, sfSz(20), textDark, true, contentW - 340.f);
+    drawTxt(
+        isAdminHistory
+            ? ("Tổng cộng " + std::to_string(s_cachedHistoryRecords.size()) + " phiên ca đã ghi nhận")
+            : (hasOpenShift
+                ? ("Ca " + currentShiftId + "  •  " + activeCashier + "  •  Mở lúc " + shortOpenTime + " (" + currentShiftDate + ")")
+                : ("Chưa mở ca  •  " + activeCashier + "  •  " + getTodayDateStr())),
+        startX + 22.f,
+        hdrY + 45.f,
+        sfSz(14),
+        textMuted,
+        false,
+        contentW - 340.f
     );
-    drawCenteredTxt("(SHIFT AUDIT)", startX + 438.f + 52.f, 93.f, 10.5, sf::Color(2, 132, 199), true);
 
-    drawTxt("Kiểm kê quỹ tiền mặt, đối soát doanh thu hệ thống POS và lập biên bản bàn giao ca trực", startX, 112.f, 12, sf::Color(100, 116, 139));
-
-    if ((currentUserRole == "Admin" || currentUserRole == "Khách") && btnAdminShiftHistory) {
-        btnAdminShiftHistory->draw(window);
-    }
-    if (btnShiftExportReport) btnShiftExportReport->draw(window);
+    if (isAdminHistory && btnAdminShiftHistory) btnAdminShiftHistory->draw(window);
+    if (isAdminHistory && btnShiftExportReport) btnShiftExportReport->draw(window);
     if (btnShiftRefresh) btnShiftRefresh->draw(window);
 
-    // 3. FOUR KPI SUMMARY CARDS (y = 148.f, h = 108.f)
-    float kpiY = 148.f;
-    float kpiH = 108.f;
-    float kpiGap = 18.f;
+    // 2. KPI Summary Row (y = 106, h = 114)
+    float kpiY = 106.f;
+    float kpiH = 114.f;
+    float kpiGap = 16.f;
     float kpiW = (contentW - 3.f * kpiGap) / 4.f;
 
-    // Card 1: DOANH THU HỆ THỐNG POS
-    {
-        float cx = startX;
-        RoundedRectRenderer::render(window, sf::Vector2f(cx, kpiY), sf::Vector2f(kpiW, kpiH), 12.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-        sf::RectangleShape bar(sf::Vector2f(3.5f, 44.f));
-        bar.setPosition(cx + 16.f, kpiY + 18.f);
-        bar.setFillColor(sf::Color(14, 165, 233));
-        window.draw(bar);
+    auto drawStaffKpi = [&](int idx, const std::string& label, const std::string& val, const std::string& sub,
+                            const sf::Color& barCol, const sf::Color& valCol) {
+        float cx = startX + static_cast<float>(idx) * (kpiW + kpiGap);
+        drawCard(cx, kpiY, kpiW, kpiH, 12.f);
+        RoundedRectRenderer::render(window, sf::Vector2f(cx + 16.f, kpiY + 16.f), sf::Vector2f(4.f, 20.f), 2.f, barCol);
+        drawTxt(label, cx + 28.f, kpiY + 13.f, sfSz(13), textMuted, true, kpiW - 42.f);
+        drawTxt(val, cx + 16.f, kpiY + 42.f, sfSz(22), valCol, true, kpiW - 32.f);
+        if (!sub.empty()) {
+            drawTxt(sub, cx + 16.f, kpiY + 80.f, sfSz(13), textMuted, false, kpiW - 32.f);
+        }
+    };
 
-        drawTxt("DOANH THU HỆ THỐNG POS", cx + 28.f, kpiY + 17.f, 10.5, sf::Color(100, 116, 139), true);
-        std::string v1 = formatDotNumber(shiftCalculatedSysRev);
-        drawTxt(v1, cx + 28.f, kpiY + 37.f, 20, sf::Color(15, 23, 42), true);
-        drawTxt("VNĐ", cx + 34.f + static_cast<float>(v1.size()) * 11.5f, kpiY + 45.f, 11.5, sf::Color(100, 116, 139), true);
-
-        RoundedRectRenderer::render(window, sf::Vector2f(cx + 16.f, kpiY + 73.f), sf::Vector2f(130.f, 22.f), 6.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
-        drawCenteredTxt("Ghi nhận từ vé & F&B", cx + 16.f + 65.f, kpiY + 84.f, 10, sf::Color(2, 132, 199), true);
-    }
-
-    // Card 2: TIỀN MẶT KIỂM KÊ (THỰC TẾ)
-    {
-        float cx = startX + (kpiW + kpiGap);
-        RoundedRectRenderer::render(window, sf::Vector2f(cx, kpiY), sf::Vector2f(kpiW, kpiH), 12.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-        sf::RectangleShape bar(sf::Vector2f(3.5f, 44.f));
-        bar.setPosition(cx + 16.f, kpiY + 18.f);
-        bar.setFillColor(sf::Color(99, 102, 241));
-        window.draw(bar);
-
-        drawTxt("TIỀN MẶT KIỂM KÊ (THỰC TẾ)", cx + 28.f, kpiY + 17.f, 10.5, sf::Color(100, 116, 139), true);
-        std::string v2 = formatDotNumber(shiftCalculatedActualCash);
-        drawTxt(v2, cx + 28.f, kpiY + 37.f, 20, sf::Color(15, 23, 42), true);
-        drawTxt("VNĐ", cx + 34.f + static_cast<float>(v2.size()) * 11.5f, kpiY + 45.f, 11.5, sf::Color(100, 116, 139), true);
-
-        RoundedRectRenderer::render(window, sf::Vector2f(cx + 16.f, kpiY + 73.f), sf::Vector2f(114.f, 22.f), 6.f, sf::Color(238, 242, 255), 1.f, sf::Color(199, 210, 254));
-        drawCenteredTxt("Tiền trong két POS", cx + 16.f + 57.f, kpiY + 84.f, 10, sf::Color(79, 70, 229), true);
-    }
-
-    // Card 3: CHÊNH LỆCH ĐỐI SOÁT
-    {
-        float cx = startX + 2.f * (kpiW + kpiGap);
-        bool isBalanced = (shiftCalculatedDiff == 0);
-        sf::Color diffCol = isBalanced ? sf::Color(5, 150, 105) : sf::Color(220, 38, 38);
-        RoundedRectRenderer::render(window, sf::Vector2f(cx, kpiY), sf::Vector2f(kpiW, kpiH), 12.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-        sf::RectangleShape bar(sf::Vector2f(3.5f, 44.f));
-        bar.setPosition(cx + 16.f, kpiY + 18.f);
-        bar.setFillColor(isBalanced ? sf::Color(16, 185, 129) : sf::Color(239, 68, 68));
-        window.draw(bar);
-
-        drawTxt("CHÊNH LỆCH ĐỐI SOÁT", cx + 28.f, kpiY + 17.f, 10.5, sf::Color(100, 116, 139), true);
-        std::string v3 = formatDotNumber(shiftCalculatedDiff);
-        drawTxt(v3, cx + 28.f, kpiY + 37.f, 20, diffCol, true);
-        drawTxt("VNĐ", cx + 34.f + static_cast<float>(v3.size()) * 12.f, kpiY + 45.f, 11.5, diffCol, true);
-
-        std::string badge3 = isBalanced ? "● Chuẩn quỹ tiền mặt 100%" : (shiftCalculatedDiff > 0 ? "Thừa quỹ +" + formatVnd(shiftCalculatedDiff) : "Lệch quỹ " + formatVnd(shiftCalculatedDiff));
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(cx + 16.f, kpiY + 73.f),
-            sf::Vector2f(156.f, 22.f),
-            6.f,
-            isBalanced ? sf::Color(236, 253, 245) : sf::Color(254, 242, 242),
-            1.f,
-            isBalanced ? sf::Color(167, 243, 208) : sf::Color(254, 202, 202)
-        );
-        drawCenteredTxt(badge3, cx + 16.f + 78.f, kpiY + 84.f, 10, diffCol, true);
-    }
-
-    // Card 4: TRẠNG THÁI CA TRỰC
-    {
-        float cx = startX + 3.f * (kpiW + kpiGap);
-        RoundedRectRenderer::render(window, sf::Vector2f(cx, kpiY), sf::Vector2f(kpiW, kpiH), 12.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
-        sf::RectangleShape bar(sf::Vector2f(3.5f, 44.f));
-        bar.setPosition(cx + 16.f, kpiY + 18.f);
-        bar.setFillColor(sf::Color(16, 185, 129));
-        window.draw(bar);
-
-        drawTxt("TRẠNG THÁI CA TRỰC", cx + 28.f, kpiY + 17.f, 10.5, sf::Color(100, 116, 139), true);
-        sf::CircleShape stDot(4.5f);
-        stDot.setFillColor(shiftIsClosed ? sf::Color(245, 158, 11) : sf::Color(16, 185, 129));
-        stDot.setPosition(cx + 28.f, kpiY + 46.f);
-        window.draw(stDot);
-
-        drawTxt(shiftIsClosed ? "ĐÃ KHÓA SỔ CA" : "ĐANG HOẠT ĐỘNG", cx + 43.f, kpiY + 40.f, 15, shiftIsClosed ? sf::Color(217, 119, 6) : sf::Color(5, 150, 105), true);
-
-        RoundedRectRenderer::render(window, sf::Vector2f(cx + 16.f, kpiY + 73.f), sf::Vector2f(86.f, 22.f), 6.f, sf::Color(240, 253, 244), 1.f, sf::Color(187, 247, 208));
-        drawCenteredTxt("Quầy POS 01", cx + 16.f + 43.f, kpiY + 84.f, 10, sf::Color(21, 128, 61), true);
-    }
-
-    // 4. LEFT COLUMN: TWO STACKED CARDS (w = 436.f)
-    float leftCardW = 436.f;
-    float topLeftCardY = 276.f;
-    float topLeftCardH = 236.f;
-
-    RoundedRectRenderer::render(
-        window,
-        sf::Vector2f(startX, topLeftCardY),
-        sf::Vector2f(leftCardW, topLeftCardH),
-        12.f,
-        sf::Color::White,
-        1.f,
-        sf::Color(226, 232, 240)
+    drawStaffKpi(
+        0,
+        "DOANH THU HỆ THỐNG",
+        hasOpenShift ? formatDongShort(shiftCalculatedSysRev) : "0 đ",
+        hasOpenShift ? ("Tiền mặt HT: " + formatDongShort(shiftCalculatedCashRev)) : "Chưa có ca đang mở",
+        accentBlue,
+        textDark
+    );
+    drawStaffKpi(
+        1,
+        "TIỀN MẶT THỰC TẾ",
+        hasOpenShift ? formatDongShort(shiftCalculatedActualCash) : "0 đ",
+        "",
+        sf::Color(99, 102, 241),
+        textDark
     );
 
-    RoundedRectRenderer::render(window, sf::Vector2f(startX + 20.f, topLeftCardY + 20.f), sf::Vector2f(18.f, 14.f), 3.f, sf::Color(224, 242, 254), 1.2f, sf::Color(2, 132, 199));
-    drawTxt("KIỂM ĐẾM & BÀN GIAO TIỀN KÉT", startX + 46.f, topLeftCardY + 18.f, 13.5, sf::Color(15, 23, 42), true);
-    if (currentUserRole == "Admin" || currentUserRole == "Khách") {
-        drawTxt("Chế độ xem lịch sử ca trực (Dành cho Quản lý / Admin)", startX + 20.f, topLeftCardY + 44.f, 11, sf::Color(100, 116, 139));
-        drawTxt("Thao tác chốt ca trực chỉ thực hiện tại quầy của Thu ngân.", startX + 20.f, topLeftCardY + 60.f, 11, sf::Color(100, 116, 139));
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(startX + 20.f, topLeftCardY + 95.f),
-            sf::Vector2f(leftCardW - 40.f, 85.f),
-            8.f,
-            sf::Color(248, 250, 252),
-            1.f,
-            sf::Color(226, 232, 240)
-        );
-        drawCenteredTxt("Chỉ xem lịch sử đối soát", startX + leftCardW * 0.5f, topLeftCardY + 125.f, 12, sf::Color(100, 116, 139), true);
-        drawCenteredTxt("Bấm 'Quay lại đối soát ca' ở trên để trở về", startX + leftCardW * 0.5f, topLeftCardY + 150.f, 11, sf::Color(2, 132, 199));
+    bool staffBalanced = (shiftCalculatedDiff == 0);
+    drawStaffKpi(
+        2,
+        "CHÊNH LỆCH QUỸ",
+        hasOpenShift ? formatSignedDong(shiftCalculatedDiff) : "0 đ",
+        "Thực tế − Hệ thống",
+        (!hasOpenShift || staffBalanced) ? sf::Color(16, 185, 129) : accentRed,
+        (!hasOpenShift || staffBalanced) ? accentGreen : accentRed
+    );
+
+    drawStaffKpi(
+        3,
+        "TRẠNG THÁI CA",
+        hasOpenShift ? "Đang mở" : "Chưa mở ca",
+        hasOpenShift ? currentShiftId : "",
+        hasOpenShift ? sf::Color(16, 185, 129) : sf::Color(148, 163, 184),
+        hasOpenShift ? accentGreen : textMuted
+    );
+
+    // 3. Body: Left Control/Info Column + Right History Table (y = 248)
+    float leftCardW = std::min(436.f, std::round(contentW * 0.31f));
+    float topLeftCardY = 248.f;
+    float topLeftCardH = 224.f;
+    drawCard(startX, topLeftCardY, leftCardW, topLeftCardH, 12.f);
+
+    drawTxt("Kiểm đếm & Chốt ca", startX + 20.f, topLeftCardY + 14.f, sfSz(17), textDark, true, leftCardW - 40.f);
+    if (isAdminHistory) {
+        drawTxt("Chế độ xem lịch sử ca trực dành cho Quản lý.", startX + 20.f, topLeftCardY + 54.f, 14, textMuted, false, leftCardW - 40.f);
+        drawTxt("Nhấn '← Đối soát ca' ở trên để duyệt hoặc từ chối ca.", startX + 20.f, topLeftCardY + 84.f, 14, accentBlue, false, leftCardW - 40.f);
+    } else if (!hasOpenShift) {
+        drawTxt("Bạn chưa có ca trực nào đang mở.", startX + 20.f, topLeftCardY + 60.f, sfSz(15), textDark, true, leftCardW - 40.f);
+        drawTxt("Nhấn Mở ca để bắt đầu ghi nhận giao dịch và đối soát quỹ.", startX + 20.f, topLeftCardY + 94.f, sfSz(13), textMuted, false, leftCardW - 40.f);
+        if (btnShiftOpenShift) {
+            btnShiftOpenShift->setEnabled(!shiftActionInProgress);
+            btnShiftOpenShift->draw(window);
+        }
     } else {
-        drawTxt("Nhập tổng tiền mặt kiểm đếm được tại quầy POS để đối soát", startX + 20.f, topLeftCardY + 44.f, 11, sf::Color(100, 116, 139));
-        drawTxt("với hệ thống", startX + 20.f, topLeftCardY + 60.f, 11, sf::Color(100, 116, 139));
-
-        drawTxt("TỔNG TIỀN MẶT THỰC TẾ (VNĐ)", startX + 20.f, topLeftCardY + 88.f, 10.5, sf::Color(51, 65, 85), true);
-
+        drawTxt("Tiền mặt thực tế trong két (đ)", startX + 20.f, topLeftCardY + 60.f, sfSz(14), textBody, true, leftCardW - 40.f);
+        if (btnShiftCloseShift) btnShiftCloseShift->setEnabled(!shiftActionInProgress);
         if (inputShiftActualCash) inputShiftActualCash->draw(window);
-        drawRightTxt("VNĐ", startX + leftCardW - 34.f, topLeftCardY + 126.f, 11.5, sf::Color(148, 163, 184), true);
-
+        drawRightTxt("đ", startX + leftCardW - 34.f, topLeftCardY + 107.f, sfSz(14), textMuted, true, 24.f);
         if (btnShiftCalculate) btnShiftCalculate->draw(window);
         if (btnShiftCloseShift) btnShiftCloseShift->draw(window);
     }
 
-    // 4.2 Left Bottom Card: THÔNG TIN CA TRỰC HIỆN TẠI (y = 530.f, h = 392.f)
-    float botLeftCardY = 530.f;
-    float botLeftCardH = 392.f;
-    RoundedRectRenderer::render(
-        window,
-        sf::Vector2f(startX, botLeftCardY),
-        sf::Vector2f(leftCardW, botLeftCardH),
-        12.f,
-        sf::Color::White,
-        1.f,
-        sf::Color(226, 232, 240)
-    );
+    // Left Bottom Card: Thông tin phiên trực
+    float botLeftCardY = topLeftCardY + topLeftCardH + 14.f;
+    float botLeftCardH = std::max(240.f, viewH - botLeftCardY - 24.f);
+    drawCard(startX, botLeftCardY, leftCardW, botLeftCardH, 12.f);
 
-    drawTxt("THÔNG TIN CA TRỰC HIỆN TẠI", startX + 20.f, botLeftCardY + 18.f, 13, sf::Color(15, 23, 42), true);
-    sf::CircleShape curShiftDot(4.5f);
-    curShiftDot.setFillColor(sf::Color(16, 185, 129));
-    curShiftDot.setPosition(startX + leftCardW - 28.f, botLeftCardY + 23.f);
-    window.draw(curShiftDot);
+    drawTxt("Thông tin phiên trực", startX + 20.f, botLeftCardY + 14.f, sfSz(17), textDark, true, leftCardW - 40.f);
 
-    sf::RectangleShape curHeaderLine(sf::Vector2f(leftCardW - 40.f, 1.f));
-    curHeaderLine.setPosition(startX + 20.f, botLeftCardY + 48.f);
-    curHeaderLine.setFillColor(sf::Color(241, 245, 249));
-    window.draw(curHeaderLine);
-
-    struct DetailItem {
-        std::string label;
-        std::string value;
-        sf::Color valColor;
-        int badgeType;
+    std::vector<std::pair<std::string, std::string>> infoRows = {
+        {"Mã ca", hasOpenShift ? currentShiftId : "Chưa mở"},
+        {"Thu ngân", activeCashier},
+        {"Giờ mở ca", hasOpenShift ? currentShiftStartTime : "--:--"},
+        {"Ngày làm việc", hasOpenShift ? currentShiftDate : getTodayDateStr()},
+        {"Tiền mặt hệ thống", hasOpenShift ? formatDongShort(shiftCalculatedCashRev) : "0 đ"},
+        {"Chênh lệch quỹ", hasOpenShift ? formatSignedDong(shiftCalculatedDiff) : "0 đ"}
     };
-
-    std::vector<DetailItem> details = {
-        {"Quầy giao dịch:",      "Quầy POS 01",              sf::Color(15, 23, 42),  0},
-        {"Ca làm việc:",         "Ca Chiều (14h00 - 22h00)", sf::Color(2, 132, 199), 0},
-        {"Thu ngân phụ trách:",  activeCashier,              sf::Color(15, 23, 42),  0},
-        {"Ngày kết toán:",       getTodayDateStr(),          sf::Color(15, 23, 42),  0},
-        {"Thời gian hiện tại:",  getCurrentTimeStr(),        sf::Color(30, 41, 59),  1},
-        {"Doanh thu POS:",       formatVnd(shiftCalculatedSysRev),     sf::Color(2, 132, 199), 0},
-        {"Tiền mặt thực tế:",    formatVnd(shiftCalculatedActualCash), sf::Color(15, 23, 42),  0},
-        {"Chênh lệch quỹ:",      formatVnd(shiftCalculatedDiff),       (shiftCalculatedDiff == 0) ? sf::Color(5, 150, 105) : sf::Color(220, 38, 38), 0},
-        {"Trạng thái chốt ca:",  shiftIsClosed ? "ĐÃ KHÓA SỔ BÀN GIAO" : "CHỜ DUYỆT BÀN GIAO", sf::Color(180, 83, 9), 2}
-    };
-
-    float rowY = botLeftCardY + 60.f;
-    float rowStep = 36.f;
-    for (size_t i = 0; i < details.size(); ++i) {
-        drawTxt(details[i].label, startX + 20.f, rowY + 4.f, 11.5, sf::Color(100, 116, 139));
-
-        if (details[i].badgeType == 1) {
-            RoundedRectRenderer::render(
-                window,
-                sf::Vector2f(startX + leftCardW - 96.f, rowY),
-                sf::Vector2f(76.f, 24.f),
-                5.f,
-                sf::Color(241, 245, 249),
-                1.f,
-                sf::Color(226, 232, 240)
-            );
-            drawCenteredTxt(details[i].value, startX + leftCardW - 58.f, rowY + 12.f, 10.5, details[i].valColor, true);
-        } else if (details[i].badgeType == 2) {
-            RoundedRectRenderer::render(
-                window,
-                sf::Vector2f(startX + leftCardW - 158.f, rowY - 2.f),
-                sf::Vector2f(138.f, 26.f),
-                6.f,
-                shiftIsClosed ? sf::Color(220, 252, 231) : sf::Color(254, 249, 195),
-                1.f,
-                shiftIsClosed ? sf::Color(167, 243, 208) : sf::Color(253, 230, 138)
-            );
-            drawCenteredTxt(details[i].value, startX + leftCardW - 89.f, rowY + 11.f, 10, shiftIsClosed ? sf::Color(5, 150, 105) : sf::Color(180, 83, 9), true);
-        } else {
-            drawRightTxt(details[i].value, startX + leftCardW - 20.f, rowY + 4.f, 11.5, details[i].valColor, true);
+    float iRowY = botLeftCardY + 58.f;
+    float iRowStep = std::min(44.f, (botLeftCardH - 76.f) / static_cast<float>(infoRows.size()));
+    for (size_t i = 0; i < infoRows.size(); ++i) {
+        drawTxt(infoRows[i].first, startX + 20.f, iRowY + 2.f, sfSz(14), textMuted, false, 180.f);
+        drawRightTxt(infoRows[i].second, startX + leftCardW - 20.f, iRowY + 2.f, sfSz(14), textDark, true, leftCardW - 205.f);
+        if (i + 1 < infoRows.size()) {
+            sf::RectangleShape dl(sf::Vector2f(leftCardW - 40.f, 1.f));
+            dl.setPosition(startX + 20.f, iRowY + iRowStep - 6.f);
+            dl.setFillColor(sf::Color(241, 245, 249));
+            window.draw(dl);
         }
-
-        if (i + 1 < details.size()) {
-            sf::RectangleShape dLine(sf::Vector2f(leftCardW - 40.f, 1.f));
-            dLine.setPosition(startX + 20.f, rowY + 30.f);
-            dLine.setFillColor(sf::Color(248, 250, 252));
-            window.draw(dLine);
-        }
-        rowY += rowStep;
+        iRowY += iRowStep;
     }
 
-    // 5. RIGHT COLUMN CARD: LỊCH SỬ CÁC CA TRỰC ĐÃ KẾT TOÁN
-    float rightPanelX = startX + 456.f;
-    float rightPanelW = contentW - 456.f;
-    float rightPanelY = 276.f;
-    float rightPanelH = 418.f;
-
-    RoundedRectRenderer::render(
-        window,
-        sf::Vector2f(rightPanelX, rightPanelY),
-        sf::Vector2f(rightPanelW, rightPanelH),
-        12.f,
-        sf::Color::White,
-        1.f,
-        sf::Color(226, 232, 240)
-    );
-
-    sf::CircleShape clkIcon(8.f);
-    clkIcon.setFillColor(sf::Color::Transparent);
-    clkIcon.setOutlineThickness(1.6f);
-    clkIcon.setOutlineColor(sf::Color(2, 132, 199));
-    clkIcon.setPosition(rightPanelX + 22.f, rightPanelY + 20.f);
-    window.draw(clkIcon);
-    drawCenteredTxt("L", rightPanelX + 30.f, rightPanelY + 27.f, 8, sf::Color(2, 132, 199), true);
-
-    drawTxt("LỊCH SỬ CÁC CA TRỰC ĐÃ KẾT TOÁN", rightPanelX + 46.f, rightPanelY + 18.f, 13.5, sf::Color(15, 23, 42), true);
-    drawTxt("Danh sách các phiên làm việc và đối soát quỹ tiền mặt từ hệ thống", rightPanelX + 22.f, rightPanelY + 42.f, 11.5, sf::Color(100, 116, 139));
-
-    std::vector<ShiftRecord> records;
-    sqlite3* dbConn = nullptr;
-    if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
-        sqlite3_stmt* stmt = nullptr;
-        std::string q = "SELECT maCa, maNhanVien, tenNhanVien, ngayLam, gioBatDau, gioKetThuc, doanhThuHeThong, tienThucTe, chenhLech, trangThai, daKhoaBaoCao FROM shift_managements ORDER BY maCa DESC;";
-        if (sqlite3_prepare_v2(dbConn, q.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
-            while (sqlite3_step(stmt) == SQLITE_ROW) {
-                auto colStr = [&](int c) -> std::string {
-                    const char* pStr = reinterpret_cast<const char*>(sqlite3_column_text(stmt, c));
-                    return pStr ? std::string(pStr) : "";
-                };
-                ShiftRecord r;
-                r.maCa = colStr(0);
-                r.maNV = colStr(1);
-                r.tenNV = colStr(2);
-                if (r.tenNV == "Pham Nhu Anh Thu" || r.tenNV.empty()) r.tenNV = "Phạm Như Anh Thư";
-                r.ngayLam = colStr(3);
-                r.gioBatDau = colStr(4);
-                r.gioKetThuc = colStr(5);
-                try { r.doanhThu = std::stoll(colStr(6)); } catch (...) { r.doanhThu = 0; }
-                try { r.tienThucTe = std::stoll(colStr(7)); } catch (...) { r.tienThucTe = 0; }
-                try { r.chenhLech = std::stoll(colStr(8)); } catch (...) { r.chenhLech = 0; }
-                r.trangThai = colStr(9);
-                r.daKhoa = (colStr(10) == "true");
-                records.push_back(r);
-            }
-            sqlite3_finalize(stmt);
-        }
-        sqlite3_close(dbConn);
+    if (!shiftStatusBannerMsg.empty()) {
+        float bY = botLeftCardY + botLeftCardH - 46.f;
+        sf::Color bBg = shiftStatusBannerIsError ? sf::Color(254, 242, 242) : sf::Color(240, 253, 244);
+        sf::Color bBr = shiftStatusBannerIsError ? sf::Color(252, 165, 165) : sf::Color(134, 239, 172);
+        sf::Color bFg = shiftStatusBannerIsError ? accentRed : accentGreen;
+        RoundedRectRenderer::render(window, sf::Vector2f(startX + 16.f, bY), sf::Vector2f(leftCardW - 32.f, 34.f), 8.f, bBg, 1.f, bBr);
+        drawTxt(shiftStatusBannerMsg, startX + 28.f, bY + 6.f, sfSz(13), bFg, true, leftCardW - 56.f);
     }
 
-    float rHeaderY = rightPanelY + 72.f;
-    float rHeaderH = 36.f;
-    sf::RectangleShape rthBg(sf::Vector2f(rightPanelW - 2.f, rHeaderH));
-    rthBg.setPosition(rightPanelX + 1.f, rHeaderY);
-    rthBg.setFillColor(sf::Color(248, 250, 252));
-    window.draw(rthBg);
+    // 4. Right Panel: Lịch sử các ca trực (RBAC: Staff sees ONLY own shifts; Admin sees all)
+    float rightPanelX = startX + leftCardW + 16.f;
+    float rightPanelW = contentW - leftCardW - 16.f;
+    float rightPanelY = topLeftCardY;
+    float rightPanelH = std::max(440.f, viewH - rightPanelY - 24.f);
+    drawCard(rightPanelX, rightPanelY, rightPanelW, rightPanelH, 12.f);
 
-    sf::RectangleShape rthTop(sf::Vector2f(rightPanelW - 2.f, 1.f));
-    rthTop.setPosition(rightPanelX + 1.f, rHeaderY);
-    rthTop.setFillColor(sf::Color(226, 232, 240));
-    window.draw(rthTop);
+    drawTxt(isAdminHistory ? "Lịch sử ca trực toàn rạp" : "Lịch sử ca trực của bạn", rightPanelX + 22.f, rightPanelY + 14.f, sfSz(17), textDark, true, rightPanelW - 44.f);
 
-    sf::RectangleShape rthBot(sf::Vector2f(rightPanelW - 2.f, 1.f));
-    rthBot.setPosition(rightPanelX + 1.f, rHeaderY + rHeaderH);
-    rthBot.setFillColor(sf::Color(226, 232, 240));
-    window.draw(rthBot);
+    const auto& records = isAdminHistory ? s_cachedHistoryRecords : s_cachedStaffHistoryRecords;
 
-    float c0X = rightPanelX + 24.f;
-    float c1X = rightPanelX + 104.f;
-    float c2X = rightPanelX + 278.f;
-    float c3X = rightPanelX + 392.f;
-    float c4Right = rightPanelX + 678.f;
-    float c5Right = rightPanelX + 818.f;
-    float c6Center = rightPanelX + 902.f;
+    float rHeaderY = rightPanelY + 56.f;
+    float rHeaderH = 38.f;
+    float rRowStartY = rHeaderY + rHeaderH;
+    float rRowH = 48.f;
 
-    drawTxt("MÃ CA", c0X, rHeaderY + 11.f, 10.5, sf::Color(100, 116, 139), true);
-    drawTxt("THU NGÂN", c1X, rHeaderY + 11.f, 10.5, sf::Color(100, 116, 139), true);
-    drawTxt("NGÀY LÀM", c2X, rHeaderY + 11.f, 10.5, sf::Color(100, 116, 139), true);
-    drawTxt("GIỜ TRỰC", c3X, rHeaderY + 11.f, 10.5, sf::Color(100, 116, 139), true);
-    drawRightTxt("DOANH THU POS", c4Right, rHeaderY + 11.f, 10.5, sf::Color(100, 116, 139), true);
-    drawRightTxt("THỰC TẾ", c5Right, rHeaderY + 11.f, 10.5, sf::Color(100, 116, 139), true);
-    drawCenteredTxt("TRẠNG THÁI", c6Center, rHeaderY + 18.f, 10.5, sf::Color(100, 116, 139), true);
+    // Non-overlapping column model with guaranteed minimum widths + horizontal scroll on narrow windows
+    const float padL = 18.f;
+    const float padR = 18.f;
+    const float colGutter = 14.f;
+    float minW[6] = { 76.f, 200.f, 236.f, 148.f, 148.f, 122.f };
+    float minTotalW = padL + padR + minW[0] + minW[1] + minW[2] + minW[3] + minW[4] + minW[5];
+    float viewportW = std::max(200.f, rightPanelW - 2.f);
+    float tableTotalW = std::max(viewportW, minTotalW);
+    float extraW = std::max(0.f, tableTotalW - minTotalW);
 
-    int rowsPerPage = 7;
+    float colW[6] = {
+        minW[0],
+        minW[1] + std::round(extraW * 0.45f),
+        minW[2] + std::round(extraW * 0.35f),
+        minW[3] + std::round(extraW * 0.10f),
+        minW[4] + (extraW - std::round(extraW * 0.45f) - std::round(extraW * 0.35f) - std::round(extraW * 0.10f)),
+        minW[5]
+    };
+
+    float maxScrollX = std::max(0.f, tableTotalW - viewportW);
+    if (shiftHistScrollX < 0.f) shiftHistScrollX = 0.f;
+    if (shiftHistScrollX > maxScrollX) shiftHistScrollX = maxScrollX;
+
+    bool hasHScroll = (maxScrollX > 1.f);
+    float hScrollBarSpace = hasHScroll ? 14.f : 0.f;
+    float tableBodyH = std::max(144.f, rightPanelH - (rRowStartY - rightPanelY) - 62.f - hScrollBarSpace);
+    int rowsPerPage = std::max(1, static_cast<int>(tableBodyH / rRowH));
     int totalPages = std::max(1, static_cast<int>((records.size() + rowsPerPage - 1) / rowsPerPage));
     if (shiftCurrentPage >= totalPages) shiftCurrentPage = totalPages - 1;
     if (shiftCurrentPage < 0) shiftCurrentPage = 0;
@@ -2455,62 +3046,114 @@ void CinemaUIApp::renderShiftReportView() {
     int startIdx = shiftCurrentPage * rowsPerPage;
     int endIdx = std::min(startIdx + rowsPerPage, static_cast<int>(records.size()));
 
-    float rRowStartY = rHeaderY + rHeaderH;
-    float rRowH = 36.f;
+    float tableClipH = rHeaderH + static_cast<float>(rowsPerPage) * rRowH + 2.f;
 
-    for (int i = startIdx; i < endIdx; ++i) {
-        const auto& r = records[i];
-        float ry = rRowStartY + static_cast<float>(i - startIdx) * rRowH;
+    // Clipped view for table header & rows so narrow windows scroll cleanly without spilling out
+    sf::View prevView = window.getView();
+    sf::View tblView(sf::FloatRect(rightPanelX + 1.f + shiftHistScrollX, rHeaderY, viewportW, tableClipH));
+    tblView.setViewport(sf::FloatRect(
+        (rightPanelX + 1.f) / viewW,
+        rHeaderY / viewH,
+        viewportW / viewW,
+        tableClipH / viewH
+    ));
+    window.setView(tblView);
 
-        sf::RectangleShape rDiv(sf::Vector2f(rightPanelW - 40.f, 1.f));
-        rDiv.setPosition(rightPanelX + 20.f, ry + rRowH);
-        rDiv.setFillColor(sf::Color(241, 245, 249));
-        window.draw(rDiv);
-
-        drawTxt(r.maCa, c0X, ry + 10.f, 11.5, sf::Color(2, 132, 199), true);
-        drawTxt(r.tenNV, c1X, ry + 10.f, 11.5, sf::Color(15, 23, 42), true);
-        drawTxt(r.ngayLam, c2X, ry + 10.f, 11.5, sf::Color(71, 85, 105));
-        drawTxt(r.gioBatDau + "  -  " + r.gioKetThuc, c3X, ry + 10.f, 11, sf::Color(100, 116, 139));
-        drawRightTxt(formatVnd(r.doanhThu), c4Right, ry + 10.f, 11.5, sf::Color(15, 23, 42), true);
-        drawRightTxt(formatVnd(r.tienThucTe), c5Right, ry + 10.f, 11.5, sf::Color(51, 65, 85));
-
-        bool isApproved = (r.trangThai == "DaDuyet");
-        sf::Color sBg  = isApproved ? sf::Color(220, 252, 231) : sf::Color(254, 249, 195);
-        sf::Color sOut = isApproved ? sf::Color(187, 247, 208) : sf::Color(254, 240, 138);
-        sf::Color sFg  = isApproved ? sf::Color(5, 150, 105)   : sf::Color(180, 83, 9);
-        std::string sText = isApproved ? "Đã duyệt" : "Chờ duyệt";
-
-        RoundedRectRenderer::render(
-            window,
-            sf::Vector2f(c6Center - 40.f, ry + 6.f),
-            sf::Vector2f(80.f, 23.f),
-            11.5f,
-            sBg,
-            1.f,
-            sOut
-        );
-        drawCenteredTxt(sText, c6Center, ry + 17.5f, 10, sFg, true);
+    float tblOriginX = rightPanelX + 1.f;
+    float colX[6];
+    colX[0] = tblOriginX + padL;
+    for (int k = 1; k < 6; ++k) {
+        colX[k] = colX[k - 1] + colW[k - 1];
     }
 
-    std::string footStr = "Hiển thị " + std::to_string(records.empty() ? 0 : startIdx + 1) + " - " + std::to_string(endIdx) + " trên " + std::to_string(records.size()) + " ca";
-    drawTxt(footStr, rightPanelX + 24.f, 655.f, 11.5, sf::Color(71, 85, 105), true);
+    sf::RectangleShape rthBg(sf::Vector2f(tableTotalW, rHeaderH));
+    rthBg.setPosition(tblOriginX, rHeaderY);
+    rthBg.setFillColor(sf::Color(248, 250, 252));
+    window.draw(rthBg);
 
-    if (btnShiftPrevPage) btnShiftPrevPage->draw(window);
+    sf::RectangleShape rthTop(sf::Vector2f(tableTotalW, 1.f));
+    rthTop.setPosition(tblOriginX, rHeaderY);
+    rthTop.setFillColor(sf::Color(226, 232, 240));
+    window.draw(rthTop);
 
-    RoundedRectRenderer::render(
-        window,
-        sf::Vector2f(rightPanelX + rightPanelW - 99.f, 650.f),
-        sf::Vector2f(28.f, 26.f),
-        5.f,
-        sf::Color(224, 242, 254),
-        1.f,
-        sf::Color(186, 230, 253)
-    );
-    drawCenteredTxt(std::to_string(shiftCurrentPage + 1), rightPanelX + rightPanelW - 85.f, 663.f, 11, sf::Color(2, 132, 199), true);
+    sf::RectangleShape rthBot(sf::Vector2f(tableTotalW, 1.f));
+    rthBot.setPosition(tblOriginX, rHeaderY + rHeaderH);
+    rthBot.setFillColor(sf::Color(226, 232, 240));
+    window.draw(rthBot);
 
-    if (btnShiftNextPage) btnShiftNextPage->draw(window);
+    drawTxt("MÃ CA", colX[0], rHeaderY + 9.f, sfSz(12), textMuted, true, colW[0] - colGutter);
+    drawTxt("THU NGÂN", colX[1], rHeaderY + 9.f, sfSz(12), textMuted, true, colW[1] - colGutter);
+    drawTxt("NGÀY / GIỜ", colX[2], rHeaderY + 9.f, sfSz(12), textMuted, true, colW[2] - colGutter);
+    drawRightTxt("HỆ THỐNG", colX[3] + colW[3] - colGutter, rHeaderY + 9.f, sfSz(12), textMuted, true, colW[3] - colGutter);
+    drawRightTxt("THỰC TẾ", colX[4] + colW[4] - colGutter, rHeaderY + 9.f, sfSz(12), textMuted, true, colW[4] - colGutter);
+    drawCenteredTxt("TRẠNG THÁI", colX[5] + colW[5] * 0.5f, rHeaderY + 19.f, sfSz(12), textMuted, true, colW[5] - 8.f);
 
-    drawCenteredTxt("© 2026 CINESTAR Cinema Management System • Hệ Thống Quản Lý Bán Vé POS & Kiểm Kê Doanh Thu", sidebarWidth + contentAreaW / 2.f, 946.f, 10.5, sf::Color(148, 163, 184));
+    if (records.empty()) {
+        drawCenteredTxt(
+            isAdminHistory ? "Chưa có lịch sử ca trực nào." : "Bạn chưa có ca trực nào trong lịch sử.",
+            tblOriginX + shiftHistScrollX + viewportW * 0.5f,
+            rRowStartY + 80.f,
+            sfSz(15),
+            textMuted,
+            false,
+            viewportW - 40.f
+        );
+    } else {
+        for (int i = startIdx; i < endIdx; ++i) {
+            const auto& r = records[i];
+            float ry = rRowStartY + static_cast<float>(i - startIdx) * rRowH;
+
+            sf::RectangleShape rDiv(sf::Vector2f(tableTotalW - padL - padR, 1.f));
+            rDiv.setPosition(tblOriginX + padL, ry + rRowH);
+            rDiv.setFillColor(sf::Color(241, 245, 249));
+            window.draw(rDiv);
+
+            drawTxt(r.maCa, colX[0], ry + 11.f, sfSz(14), accentBlue, true, colW[0] - colGutter);
+            drawTxt(r.tenNV, colX[1], ry + 11.f, sfSz(14), textDark, true, colW[1] - colGutter);
+            drawTxt(r.ngayLam + "  " + formatShiftTimeShort(r.gioBatDau, r.gioKetThuc), colX[2], ry + 12.f, sfSz(13), textMuted, false, colW[2] - colGutter);
+            drawRightTxt(formatDongShort(r.doanhThu), colX[3] + colW[3] - colGutter, ry + 11.f, sfSz(14), textDark, true, colW[3] - colGutter);
+            drawRightTxt(formatDongShort(r.tienThucTe), colX[4] + colW[4] - colGutter, ry + 11.f, sfSz(14), textBody, false, colW[4] - colGutter);
+
+            sf::Color sBg, sBr, sFg, sDot;
+            getShiftStatusColors(r.trangThai, sBg, sBr, sFg, sDot);
+            std::string sText = getShiftStatusLabel(r.trangThai);
+            float sPillW = std::min(colW[5] - 10.f, 108.f);
+            float pillCenterX = colX[5] + colW[5] * 0.5f;
+            RoundedRectRenderer::render(window, sf::Vector2f(pillCenterX - sPillW * 0.5f, ry + 10.f), sf::Vector2f(sPillW, 28.f), 14.f, sBg, 1.f, sBr);
+            drawCenteredTxt(sText, pillCenterX, ry + 24.f, sfSz(12), sFg, true, sPillW - 10.f);
+        }
+    }
+
+    window.setView(prevView);
+
+    // Sleek horizontal scrollbar indicator when window is narrow
+    if (hasHScroll) {
+        float sbY = rHeaderY + tableClipH + 4.f;
+        float sbX = rightPanelX + 20.f;
+        float sbTrackW = rightPanelW - 40.f;
+        RoundedRectRenderer::render(window, sf::Vector2f(sbX, sbY), sf::Vector2f(sbTrackW, 6.f), 3.f, sf::Color(226, 232, 240));
+        float thumbW = std::max(44.f, sbTrackW * (viewportW / tableTotalW));
+        float thumbX = sbX + (maxScrollX > 0.f ? (shiftHistScrollX / maxScrollX) * (sbTrackW - thumbW) : 0.f);
+        RoundedRectRenderer::render(window, sf::Vector2f(thumbX, sbY), sf::Vector2f(thumbW, 6.f), 3.f, sf::Color(148, 163, 184));
+    }
+
+    // Pagination footer
+    float pagY = rightPanelY + rightPanelH - 46.f;
+    std::string footStr = "Hiển thị " + std::to_string(records.empty() ? 0 : startIdx + 1) + " - " + std::to_string(endIdx) + " / " + std::to_string(records.size()) + " ca";
+    drawTxt(footStr, rightPanelX + 22.f, pagY + 5.f, sfSz(13), textMuted, true, 360.f);
+
+    if (btnShiftPrevPage) {
+        btnShiftPrevPage->setEnabled(shiftCurrentPage > 0);
+        btnShiftPrevPage->draw(window);
+    }
+
+    RoundedRectRenderer::render(window, sf::Vector2f(rightPanelX + rightPanelW - 112.f, pagY), sf::Vector2f(30.f, 32.f), 6.f, sf::Color(224, 242, 254), 1.f, sf::Color(186, 230, 253));
+    drawCenteredTxt(std::to_string(shiftCurrentPage + 1), rightPanelX + rightPanelW - 97.f, pagY + 16.f, sfSz(13), accentBlue, true, 24.f);
+
+    if (btnShiftNextPage) {
+        btnShiftNextPage->setEnabled(shiftCurrentPage + 1 < totalPages);
+        btnShiftNextPage->draw(window);
+    }
 }
 
 } // namespace UI

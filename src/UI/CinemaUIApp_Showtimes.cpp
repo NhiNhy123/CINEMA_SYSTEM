@@ -2,6 +2,7 @@
 #include "../../include/UI/CinemaUIApp_ShowtimeHelpers.h"
 #include "../../include/ActivityLog.h"
 #include "../../include/DateFormat.h"
+#include <sqlite3.h>
 #include <fstream>
 #include <algorithm>
 #include <ctime>
@@ -122,10 +123,35 @@ static bool validateShowtimeInput(
         return false;
     }
     long long newAbsStart = targetAbsDays * 1440LL + sMins;
-    long long newAbsEnd   = targetAbsDays * 1440LL + eMins;
+    int cleaningBuf = 15; // Buffer vệ sinh phòng chiếu tối thiểu 15 phút giữa các ca
+    long long newAbsEnd   = targetAbsDays * 1440LL + eMins + cleaningBuf;
+
+    // Check independent showtime data directly from SQLite
+    std::vector<Showtime> liveStList = stList;
+    sqlite3* dbConn = nullptr;
+    if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
+        sqlite3_stmt* stmt = nullptr;
+        std::string q = "SELECT maSuatChieu, maPhim, maPhong, ngayChieu, gioBatDau, gioKetThuc, giaVeCoBan FROM showtimes WHERE maPhong = '" + roomId + "';";
+        if (sqlite3_prepare_v2(dbConn, q.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+            std::vector<Showtime> dbSt;
+            while (sqlite3_step(stmt) == SQLITE_ROW) {
+                const char* c0 = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+                const char* c1 = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+                const char* c2 = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+                const char* c3 = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+                const char* c4 = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+                const char* c5 = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+                double c6 = sqlite3_column_double(stmt, 6);
+                dbSt.push_back(Showtime(c0 ? c0 : "", c1 ? c1 : "", c2 ? c2 : "", c3 ? c3 : "", c4 ? c4 : "", c5 ? c5 : "", c6));
+            }
+            sqlite3_finalize(stmt);
+            if (!dbSt.empty()) liveStList = dbSt;
+        }
+        sqlite3_close(dbConn);
+    }
 
     // 6. Check overlapping showtime in same room (supports any date format and cross-midnight showtimes)
-    for (const auto& s : stList) {
+    for (const auto& s : liveStList) {
         if (!ignoreCode.empty() && s.getMaSuatChieu() == ignoreCode) continue;
         if (s.getMaPhong() != roomId) continue;
 
@@ -143,16 +169,16 @@ static bool validateShowtimeInput(
         stParseEndMinutesRelativeToStart(s.getGioKetThuc(), exStart, exDur, exEnd);
 
         long long exAbsStart = exAbsDays * 1440LL + exStart;
-        long long exAbsEnd   = exAbsDays * 1440LL + exEnd;
+        long long exAbsEnd   = exAbsDays * 1440LL + exEnd + cleaningBuf;
 
-        // Overlap condition in absolute timeline: newAbsStart < exAbsEnd && newAbsEnd > exAbsStart
+        // Overlap condition in absolute timeline including buffer cleaning time
         if (newAbsStart < exAbsEnd && newAbsEnd > exAbsStart) {
             std::string pName = s.getMaPhim();
             for (const auto& m : mList) {
                 if (m.getMaPhim() == s.getMaPhim()) { pName = m.getTenPhim(); break; }
             }
             std::string exEndDisp = s.getGioKetThuc().empty() ? stFormatHHMM(exEnd) : s.getGioKetThuc();
-            errMessage = "Trùng lịch chiếu! Phòng " + roomId + " vào ngày " + DateFormat::normalizeDate(s.getNgayChieu()) +
+            errMessage = "Trùng lịch chiếu hoặc vi phạm thời gian dọn phòng (buffer " + std::to_string(cleaningBuf) + " phút)!\nPhòng " + roomId + " vào ngày " + DateFormat::normalizeDate(s.getNgayChieu()) +
                          " đã có suất chiếu " + s.getMaSuatChieu() + " (phim '" + pName + "') từ " +
                          s.getGioBatDau() + " đến " + exEndDisp + ".\n\nVui lòng chọn khung giờ khác hoặc phòng khác!";
             return false;
@@ -374,10 +400,12 @@ void CinemaUIApp::setupShowtimesView() {
         ButtonStyle::Ghost,
         10.f
     ));
-    btnStExport->setFontSize(13);
+    btnStExport->setFontSize(Theme::scaleFont(13));
     btnStExport->setCustomColors(sf::Color::White, sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(241, 245, 249));
     btnStExport->setOutline(1.f, sf::Color(226, 232, 240));
     btnStExport->setTextColor(sf::Color(51, 65, 85));
+    btnStExport->setVisible(false);
+    btnStExport->setEnabled(false);
     btnStExport->setOnClick([this]() {
         std::ofstream out("DATA/xuat_bao_cao_suat_chieu.csv");
         if (out.is_open()) {
@@ -405,7 +433,7 @@ void CinemaUIApp::setupShowtimesView() {
         ButtonStyle::Primary,
         10.f
     ));
-    btnStNew->setFontSize(13);
+    btnStNew->setFontSize(Theme::scaleFont(13));
     btnStNew->setCustomColors(sf::Color(2, 132, 199), sf::Color(3, 105, 161), sf::Color(7, 89, 133), sf::Color(203, 213, 225));
     btnStNew->setOnClick([this]() {
         selectedShowtimeRowIdx = -1;
@@ -423,7 +451,7 @@ void CinemaUIApp::setupShowtimesView() {
         ButtonStyle::Primary,
         10.f
     ));
-    btnStTabList->setFontSize(13);
+    btnStTabList->setFontSize(Theme::scaleFont(13));
     btnStTabList->setOnClick([this]() { showtimeSubTab = 0; showtimeCurrentPage = 0; });
 
     btnStTabTimeline = std::unique_ptr<RoundRectButton>(new RoundRectButton(
@@ -433,7 +461,7 @@ void CinemaUIApp::setupShowtimesView() {
         ButtonStyle::Ghost,
         10.f
     ));
-    btnStTabTimeline->setFontSize(13);
+    btnStTabTimeline->setFontSize(Theme::scaleFont(13));
     btnStTabTimeline->setCustomColors(sf::Color::White, sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(241, 245, 249));
     btnStTabTimeline->setOutline(1.f, sf::Color(226, 232, 240));
     btnStTabTimeline->setTextColor(sf::Color(71, 85, 105));
@@ -446,7 +474,7 @@ void CinemaUIApp::setupShowtimesView() {
         ButtonStyle::Ghost,
         10.f
     ));
-    btnStTabByMovie->setFontSize(13);
+    btnStTabByMovie->setFontSize(Theme::scaleFont(13));
     btnStTabByMovie->setCustomColors(sf::Color::White, sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(241, 245, 249));
     btnStTabByMovie->setOutline(1.f, sf::Color(226, 232, 240));
     btnStTabByMovie->setTextColor(sf::Color(71, 85, 105));
@@ -457,7 +485,7 @@ void CinemaUIApp::setupShowtimesView() {
         sf::Vector2f(leftColX, ST_FILTER_Y),
         sf::Vector2f(230.f, 38.f),
         "Tìm phim, phòng, mã ST...",
-        12
+        Theme::SizeBody
     ));
     stSearchInput->setTextInset(32.f);
     stSearchInput->setColors(sf::Color::White, sf::Color(226, 232, 240), sf::Color(2, 132, 199), sf::Color(15, 23, 42), sf::Color(148, 163, 184));
@@ -473,7 +501,7 @@ void CinemaUIApp::setupShowtimesView() {
         movieFilterOpts,
         0
     ));
-    stMovieFilterDropdown->setFontSize(12);
+    stMovieFilterDropdown->setFontSize(Theme::scaleFont(13));
     stMovieFilterDropdown->setLightStyle(true);
     stMovieFilterDropdown->setMaxVisibleItems(6);
     stMovieFilterDropdown->setOnSelect([this](int idx, const std::string& val) {
@@ -500,7 +528,7 @@ void CinemaUIApp::setupShowtimesView() {
         dateOpts,
         0
     ));
-    stDateDropdown->setFontSize(12);
+    stDateDropdown->setFontSize(Theme::scaleFont(13));
     stDateDropdown->setLightStyle(true);
     stDateDropdown->setMaxVisibleItems(5);
     stDateDropdown->setOnSelect([this](int idx, const std::string& val) {
@@ -523,7 +551,7 @@ void CinemaUIApp::setupShowtimesView() {
         roomFilterOpts,
         0
     ));
-    stRoomDropdown->setFontSize(12);
+    stRoomDropdown->setFontSize(Theme::scaleFont(13));
     stRoomDropdown->setLightStyle(true);
     stRoomDropdown->setMaxVisibleItems(5);
     stRoomDropdown->setOnSelect([this](int idx, const std::string& val) {
@@ -550,7 +578,7 @@ void CinemaUIApp::setupShowtimesView() {
         movieOpts,
         0
     ));
-    stMovieDropdown->setFontSize(13);
+    stMovieDropdown->setFontSize(Theme::scaleFont(13));
     stMovieDropdown->setLightStyle(true);
     stMovieDropdown->setMaxVisibleItems(6);
     stMovieDropdown->setOnSelect([this](int idx, const std::string& val) {
@@ -573,7 +601,7 @@ void CinemaUIApp::setupShowtimesView() {
         roomFormOpts,
         0
     ));
-    stRoomFormDropdown->setFontSize(13);
+    stRoomFormDropdown->setFontSize(Theme::scaleFont(13));
     stRoomFormDropdown->setLightStyle(true);
     stRoomFormDropdown->setMaxVisibleItems(5);
     stRoomFormDropdown->setOnSelect([this](int idx, const std::string& val) {
@@ -588,7 +616,7 @@ void CinemaUIApp::setupShowtimesView() {
         sf::Vector2f(formX, ST_FORM_DATE_Y),
         sf::Vector2f(halfFormW, 38.f),
         "Nhập ngày (DD/MM/YYYY)...",
-        13
+        Theme::SizeBody
     ));
     inputStDate->setTextInset(14.f);
     inputStDate->setColors(sf::Color(248, 250, 252), sf::Color(203, 213, 225), sf::Color(2, 132, 199), sf::Color(15, 23, 42), sf::Color(148, 163, 184));
@@ -599,7 +627,7 @@ void CinemaUIApp::setupShowtimesView() {
         sf::Vector2f(formX + halfFormW + 14.f, ST_FORM_DATE_Y),
         sf::Vector2f(halfFormW, 38.f),
         "Nhập giờ (vd: 09:30)...",
-        13
+        Theme::SizeBody
     ));
     inputStTime->setTextInset(14.f);
     inputStTime->setColors(sf::Color(248, 250, 252), sf::Color(203, 213, 225), sf::Color(2, 132, 199), sf::Color(15, 23, 42), sf::Color(148, 163, 184));
@@ -622,7 +650,7 @@ void CinemaUIApp::setupShowtimesView() {
         ButtonStyle::Primary,
         8.f
     ));
-    btnStSave->setFontSize(13);
+    btnStSave->setFontSize(Theme::scaleFont(14));
     btnStSave->setCustomColors(sf::Color(2, 132, 199), sf::Color(3, 105, 161), sf::Color(7, 89, 133), sf::Color(203, 213, 225));
     btnStSave->setOnClick([this]() {
         if (selectedShowtimeRowIdx < 0 || selectedShowtimeRowIdx >= static_cast<int>(showtimeList.size())) {
@@ -654,6 +682,20 @@ void CinemaUIApp::setupShowtimesView() {
         }
 
         Showtime& cur = showtimeList[selectedShowtimeRowIdx];
+
+        // Re-check if tickets have already been booked for this showtime before changing room/date/time
+        sqlite3* dbConn = nullptr;
+        int bookedTicketCount = 0;
+        if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
+            sqlite3_stmt* stmt = nullptr;
+            std::string q = "SELECT COUNT(*) FROM tickets WHERE maSuatChieu = '" + cur.getMaSuatChieu() + "';";
+            if (sqlite3_prepare_v2(dbConn, q.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+                if (sqlite3_step(stmt) == SQLITE_ROW) bookedTicketCount = sqlite3_column_int(stmt, 0);
+                sqlite3_finalize(stmt);
+            }
+            sqlite3_close(dbConn);
+        }
+
         std::string err;
         std::string sFmt, eFmt;
         if (!validateShowtimeInput(date, startT, rId, mId, dur, cur.getMaSuatChieu(), showtimeList, movieList, roomList, err, sFmt, eFmt)) {
@@ -662,8 +704,17 @@ void CinemaUIApp::setupShowtimesView() {
         }
 
         std::string normDate = DateFormat::normalizeDate(date);
+        if (bookedTicketCount > 0 && (cur.getMaPhong() != rId || DateFormat::normalizeDate(cur.getNgayChieu()) != normDate || cur.getGioBatDau() != sFmt)) {
+            if (confirmPopup) {
+                confirmPopup->show("KHÔNG THỂ THAY ĐỔI LỊCH",
+                    "Suất chiếu " + cur.getMaSuatChieu() + " đã có " + std::to_string(bookedTicketCount) + " vé được bán ra!\nKhông thể đổi phòng hoặc thay đổi ngày/giờ của suất chiếu đã có vé.",
+                    ButtonStyle::Danger, "Đã hiểu", "");
+            }
+            return;
+        }
+
         Showtime prevSt = cur;
-        cur = Showtime(cur.getMaSuatChieu(), mId, rId, normDate, sFmt, eFmt, cur.getGiaVeCoBan() > 0 ? cur.getGiaVeCoBan() : 85000.0);
+        cur = Showtime(cur.getMaSuatChieu(), mId, rId, normDate, sFmt, eFmt, cur.getGiaVeCoBan() > 0 ? cur.getGiaVeCoBan() : 75000.0);
         if (!db.ghiDanhSachSuatChieu(showtimeList)) {
             cur = prevSt;
             if (confirmPopup) confirmPopup->show("LỖI CƠ SỞ DỮ LIỆU", "Không thể lưu suất chiếu xuống cơ sở dữ liệu! Đã hoàn tác thay đổi.", ButtonStyle::Danger, "Đóng", "");
@@ -682,7 +733,7 @@ void CinemaUIApp::setupShowtimesView() {
         ButtonStyle::Success,
         8.f
     ));
-    btnStCreate->setFontSize(13);
+    btnStCreate->setFontSize(Theme::scaleFont(14));
     btnStCreate->setCustomColors(sf::Color(22, 163, 74), sf::Color(21, 128, 61), sf::Color(15, 118, 54), sf::Color(203, 213, 225));
     btnStCreate->setOnClick([this]() {
         std::string date = inputStDate ? inputStDate->getText() : "";
@@ -728,7 +779,24 @@ void CinemaUIApp::setupShowtimesView() {
         } while (exists);
 
         std::string normDate = DateFormat::normalizeDate(date);
-        Showtime newSt(nextCode, mId, rId, normDate, sFmt, eFmt, 85000.0);
+        double roomBasePrice = 75000.0;
+        for (const auto& r : roomList) {
+            if (r.getMaPhong() == rId) {
+                std::string lp = r.getLoaiPhong();
+                if (lp == "IMAX") roomBasePrice = 150000.0;
+                else if (lp == "3D") roomBasePrice = 80000.0;
+                else if (lp == "VIP") roomBasePrice = 100000.0;
+                else roomBasePrice = 65000.0;
+                break;
+            }
+        }
+        for (const auto& s : showtimeList) {
+            if (s.getMaPhong() == rId && s.getGiaVeCoBan() > 10000.0) {
+                roomBasePrice = s.getGiaVeCoBan();
+                break;
+            }
+        }
+        Showtime newSt(nextCode, mId, rId, normDate, sFmt, eFmt, roomBasePrice);
         showtimeList.push_back(newSt);
         if (!db.ghiDanhSachSuatChieu(showtimeList)) {
             showtimeList.pop_back();
@@ -750,13 +818,35 @@ void CinemaUIApp::setupShowtimesView() {
         ButtonStyle::Danger,
         8.f
     ));
-    btnStDelete->setFontSize(13);
+    btnStDelete->setFontSize(Theme::scaleFont(14));
     btnStDelete->setCustomColors(sf::Color(254, 242, 242), sf::Color(254, 226, 226), sf::Color(252, 165, 165), sf::Color(241, 245, 249));
     btnStDelete->setOutline(1.f, sf::Color(254, 202, 202));
     btnStDelete->setTextColor(sf::Color(220, 38, 38));
     btnStDelete->setOnClick([this]() {
         if (selectedShowtimeRowIdx >= 0 && selectedShowtimeRowIdx < static_cast<int>(showtimeList.size())) {
             std::string code = showtimeList[selectedShowtimeRowIdx].getMaSuatChieu();
+
+            // Re-check if tickets exist for this showtime before deletion
+            sqlite3* dbConn = nullptr;
+            int bookedTicketCount = 0;
+            if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
+                sqlite3_stmt* stmt = nullptr;
+                std::string q = "SELECT COUNT(*) FROM tickets WHERE maSuatChieu = '" + code + "';";
+                if (sqlite3_prepare_v2(dbConn, q.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+                    if (sqlite3_step(stmt) == SQLITE_ROW) bookedTicketCount = sqlite3_column_int(stmt, 0);
+                    sqlite3_finalize(stmt);
+                }
+                sqlite3_close(dbConn);
+            }
+            if (bookedTicketCount > 0) {
+                if (confirmPopup) {
+                    confirmPopup->show("KHÔNG THỂ XÓA SUẤT CHIẾU",
+                        "Suất chiếu " + code + " đã phát sinh " + std::to_string(bookedTicketCount) + " vé trong hệ thống!\nĐể đảm bảo toàn vẹn dữ liệu vé và lịch sử doanh thu, không được xóa suất chiếu đã có vé.",
+                        ButtonStyle::Danger, "Đã hiểu", "");
+                }
+                return;
+            }
+
             std::vector<Showtime> backup = showtimeList;
             showtimeList.erase(showtimeList.begin() + selectedShowtimeRowIdx);
             if (!db.ghiDanhSachSuatChieu(showtimeList)) {
@@ -785,7 +875,7 @@ void CinemaUIApp::setupShowtimesView() {
         ButtonStyle::Ghost,
         8.f
     ));
-    btnStReset->setFontSize(13);
+    btnStReset->setFontSize(Theme::scaleFont(14));
     btnStReset->setCustomColors(sf::Color::White, sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(241, 245, 249));
     btnStReset->setOutline(1.f, sf::Color(226, 232, 240));
     btnStReset->setTextColor(sf::Color(71, 85, 105));
@@ -816,33 +906,9 @@ void CinemaUIApp::renderShowtimesView() {
     window.clear(sf::Color(248, 250, 252));
 
     // ==========================================
-    // 2. TOP BREADCRUMB & USER STRIP (y = 12.f)
+    // 2. TOP USER STRIP (y = 12.f)
     // ==========================================
     float topNavY = 12.f;
-
-    // Location pin dot + Cinema branch
-    sf::CircleShape pinDot(3.5f);
-    pinDot.setFillColor(sf::Color(16, 185, 129));
-    pinDot.setPosition(leftColX, topNavY + 3.f);
-    window.draw(pinDot);
-
-    sf::Text brBranch(toSfString("Cinestar Quốc Thanh (TP.HCM)"), Theme::FontPrimary, 11);
-    brBranch.setStyle(sf::Text::Bold);
-    brBranch.setFillColor(sf::Color(15, 23, 42));
-    brBranch.setPosition(leftColX + 12.f, topNavY);
-    window.draw(brBranch);
-
-    // Separator dot
-    sf::CircleShape sepDot(2.f);
-    sepDot.setFillColor(sf::Color(203, 213, 225));
-    sepDot.setPosition(leftColX + brBranch.getLocalBounds().width + 20.f, topNavY + 5.f);
-    window.draw(sepDot);
-
-    // Breadcrumb path
-    sf::Text brPath(toSfString("Bảng điều khiển  >  Quản lý lịch chiếu  >  Quản Lý Suất Chiếu"), Theme::FontPrimary, 11);
-    brPath.setFillColor(sf::Color(100, 116, 139));
-    brPath.setPosition(leftColX + brBranch.getLocalBounds().width + 30.f, topNavY);
-    window.draw(brPath);
 
     // Right User Pill
     float uPillW = 240.f;
@@ -854,7 +920,7 @@ void CinemaUIApp::renderShowtimesView() {
     uAv.setPosition(uPillX + 4.f, topNavY + 1.f);
     window.draw(uAv);
 
-    sf::Text uIni(toSfString("AD"), Theme::FontPrimary, 9);
+    sf::Text uIni(toSfString("AD"), Theme::FontPrimary, Theme::scaleFont(9));
     uIni.setStyle(sf::Text::Bold);
     uIni.setFillColor(sf::Color::White);
     uIni.setPosition(uPillX + 5.5f, topNavY + 2.f);
@@ -862,7 +928,7 @@ void CinemaUIApp::renderShowtimesView() {
 
     std::string dispUser = (currentUserName.empty() || currentUserName == "Chưa đăng nhập") ? "Admin" : currentUserName;
     std::string dispRole = currentUserRole.empty() ? "Quản trị viên" : currentUserRole;
-    sf::Text uName(toSfString(dispUser + " (" + dispRole + ")"), Theme::FontPrimary, 10);
+    sf::Text uName(toSfString(dispUser + " (" + dispRole + ")"), Theme::FontPrimary, Theme::scaleFont(10));
     uName.setStyle(sf::Text::Bold);
     uName.setFillColor(sf::Color(30, 41, 59));
     uName.setPosition(uPillX + 24.f, topNavY + 1.f);
@@ -900,36 +966,13 @@ void CinemaUIApp::renderShowtimesView() {
     window.draw(cHandV);
 
     // Title: QUẢN LÝ SUẤT CHIẾU
-    sf::Text mainTitle(toSfString("QUẢN LÝ SUẤT CHIẾU"), Theme::FontTitle, 20);
+    sf::Text mainTitle(toSfString("QUẢN LÝ SUẤT CHIẾU"), Theme::FontTitle, Theme::scaleFont(20));
     mainTitle.setStyle(sf::Text::Bold);
     mainTitle.setFillColor(sf::Color(15, 23, 42));
     mainTitle.setPosition(leftColX + 72.f, titleCardY + 11.f);
     window.draw(mainTitle);
 
-    // Realtime Sync Badge
-    float rBadgeX = leftColX + 72.f + mainTitle.getLocalBounds().width + 12.f;
-    float rBadgeY = titleCardY + 13.f;
-    RoundedRectRenderer::render(window, sf::Vector2f(rBadgeX, rBadgeY), sf::Vector2f(160.f, 22.f), 11.f, sf::Color(236, 253, 245), 1.f, sf::Color(167, 243, 208));
-
-    sf::CircleShape rDot(3.f);
-    rDot.setFillColor(sf::Color(16, 185, 129));
-    rDot.setPosition(rBadgeX + 8.f, rBadgeY + 8.f);
-    window.draw(rDot);
-
-    sf::Text rBadgeTxt(toSfString("Dữ Liệu Đồng Bộ Realtime"), Theme::FontPrimary, 10);
-    rBadgeTxt.setStyle(sf::Text::Bold);
-    rBadgeTxt.setFillColor(sf::Color(5, 150, 105));
-    rBadgeTxt.setPosition(rBadgeX + 18.f, rBadgeY + 4.f);
-    window.draw(rBadgeTxt);
-
-    // Subtitle
-    sf::Text mainSub(toSfString("Quản trị lịch chiếu phim, phân bổ phòng chiếu và điều phối khung giờ vận hành CineOS"), Theme::FontSecondary, 12);
-    mainSub.setFillColor(sf::Color(100, 116, 139));
-    mainSub.setPosition(leftColX + 72.f, titleCardY + 37.f);
-    window.draw(mainSub);
-
-    // Top action buttons (Excel export & Create new)
-    if (btnStExport) btnStExport->draw(window);
+    // Top action button (Create new)
     if (btnStNew) btnStNew->draw(window);
 
     // ==========================================
@@ -948,7 +991,7 @@ void CinemaUIApp::renderShowtimesView() {
         snprintf(cBuf, sizeof(cBuf), "%02zu", showtimeList.size());
         RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 188.f, ST_TAB_Y + 8.f), sf::Vector2f(32.f, 22.f), 11.f,
                                     showtimeSubTab == 0 ? sf::Color(3, 105, 161) : sf::Color(241, 245, 249));
-        sf::Text cntTxt(cBuf, Theme::FontPrimary, 11);
+        sf::Text cntTxt(cBuf, Theme::FontPrimary, Theme::scaleFont(11));
         cntTxt.setStyle(sf::Text::Bold);
         cntTxt.setFillColor(showtimeSubTab == 0 ? sf::Color::White : sf::Color(100, 116, 139));
         cntTxt.setPosition(leftColX + 195.f, ST_TAB_Y + 11.f);
@@ -968,7 +1011,7 @@ void CinemaUIApp::renderShowtimesView() {
         snprintf(rBuf, sizeof(rBuf), "%02zu", roomList.size());
         RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 240.f + 188.f, ST_TAB_Y + 8.f), sf::Vector2f(32.f, 22.f), 11.f,
                                     showtimeSubTab == 1 ? sf::Color(3, 105, 161) : sf::Color(241, 245, 249));
-        sf::Text tmTxt(rBuf, Theme::FontPrimary, 11);
+        sf::Text tmTxt(rBuf, Theme::FontPrimary, Theme::scaleFont(11));
         tmTxt.setStyle(sf::Text::Bold);
         tmTxt.setFillColor(showtimeSubTab == 1 ? sf::Color::White : sf::Color(100, 116, 139));
         tmTxt.setPosition(leftColX + 240.f + 195.f, ST_TAB_Y + 11.f);
@@ -1025,7 +1068,7 @@ void CinemaUIApp::renderShowtimesView() {
         lDot.setPosition(leftColX + 20.f, cardY + 18.f);
         window.draw(lDot);
 
-        sf::Text lTitle(toSfString("Danh Sách Suất Chiếu Trực Quan"), Theme::FontPrimary, 15);
+        sf::Text lTitle(toSfString("Danh Sách Suất Chiếu Trực Quan"), Theme::FontPrimary, Theme::scaleFont(15));
         lTitle.setStyle(sf::Text::Bold);
         lTitle.setFillColor(sf::Color(15, 23, 42));
         lTitle.setPosition(leftColX + 34.f, cardY + 12.f);
@@ -1035,42 +1078,37 @@ void CinemaUIApp::renderShowtimesView() {
         snprintf(cntTodayBuf, sizeof(cntTodayBuf), "%zu Suất trong hệ thống", showtimeList.size());
         float cTBX = leftColX + 34.f + lTitle.getLocalBounds().width + 10.f;
         RoundedRectRenderer::render(window, sf::Vector2f(cTBX, cardY + 13.f), sf::Vector2f(145.f, 22.f), 11.f, sf::Color(224, 242, 254), 1.f, sf::Color(186, 230, 253));
-        sf::Text cTBTxt(toSfString(cntTodayBuf), Theme::FontPrimary, 10);
+        sf::Text cTBTxt(toSfString(cntTodayBuf), Theme::FontPrimary, Theme::scaleFont(10));
         cTBTxt.setStyle(sf::Text::Bold);
         cTBTxt.setFillColor(sf::Color(2, 132, 199));
         cTBTxt.setPosition(cTBX + 8.f, cardY + 16.f);
         window.draw(cTBTxt);
 
-        sf::Text lNote(toSfString("Nhấp Sửa hoặc Xóa trên từng hàng"), Theme::FontSecondary, 11);
-        lNote.setFillColor(sf::Color(148, 163, 184));
-        lNote.setPosition(leftColX + leftColW - lNote.getLocalBounds().width - 20.f, cardY + 14.f);
-        window.draw(lNote);
-
         // Table Column Header Row
         float tblHdrY = cardY + 44.f;
         RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 8.f, tblHdrY), sf::Vector2f(leftColW - 16.f, 28.f), 6.f, sf::Color(248, 250, 252));
 
-        sf::Text th1(toSfString("MÃ ST"), Theme::FontPrimary, 11);
+        sf::Text th1(toSfString("MÃ ST"), Theme::FontPrimary, Theme::scaleFont(11));
         th1.setStyle(sf::Text::Bold); th1.setFillColor(sf::Color(100, 116, 139));
         th1.setPosition(leftColX + 24.f, tblHdrY + 6.f);
         window.draw(th1);
 
-        sf::Text th2(toSfString("PHIM & ĐỊNH DẠNG"), Theme::FontPrimary, 11);
+        sf::Text th2(toSfString("PHIM & ĐỊNH DẠNG"), Theme::FontPrimary, Theme::scaleFont(11));
         th2.setStyle(sf::Text::Bold); th2.setFillColor(sf::Color(100, 116, 139));
         th2.setPosition(leftColX + 96.f, tblHdrY + 6.f);
         window.draw(th2);
 
-        sf::Text th3(toSfString("PHÒNG CHIẾU"), Theme::FontPrimary, 11);
+        sf::Text th3(toSfString("PHÒNG CHIẾU"), Theme::FontPrimary, Theme::scaleFont(11));
         th3.setStyle(sf::Text::Bold); th3.setFillColor(sf::Color(100, 116, 139));
         th3.setPosition(leftColX + 410.f, tblHdrY + 6.f);
         window.draw(th3);
 
-        sf::Text th4(toSfString("KHUNG GIỜ CHIẾU"), Theme::FontPrimary, 11);
+        sf::Text th4(toSfString("KHUNG GIỜ CHIẾU"), Theme::FontPrimary, Theme::scaleFont(11));
         th4.setStyle(sf::Text::Bold); th4.setFillColor(sf::Color(100, 116, 139));
-        th4.setPosition(leftColX + 600.f, tblHdrY + 6.f);
+        th4.setPosition(leftColX + 624.f, tblHdrY + 6.f);
         window.draw(th4);
 
-        sf::Text th5(toSfString("THAO TÁC"), Theme::FontPrimary, 11);
+        sf::Text th5(toSfString("THAO TÁC"), Theme::FontPrimary, Theme::scaleFont(11));
         th5.setStyle(sf::Text::Bold); th5.setFillColor(sf::Color(100, 116, 139));
         th5.setPosition(leftColX + 780.f, tblHdrY + 6.f);
         window.draw(th5);
@@ -1215,7 +1253,7 @@ void CinemaUIApp::renderShowtimesView() {
             RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 16.f, ry + 44.f), sf::Vector2f(56.f, 26.f), 6.f,
                                         isSel ? sf::Color(224, 242, 254) : sf::Color(240, 249, 255),
                                         1.f, isSel ? sf::Color(2, 132, 199) : sf::Color(186, 230, 253));
-            sf::Text stCode(item.getMaSuatChieu(), Theme::FontPrimary, 12);
+            sf::Text stCode(item.getMaSuatChieu(), Theme::FontPrimary, Theme::scaleFont(12));
             stCode.setStyle(sf::Text::Bold);
             stCode.setFillColor(sf::Color(2, 132, 199));
             stCode.setPosition(leftColX + 26.f, ry + 49.f);
@@ -1250,25 +1288,36 @@ void CinemaUIApp::renderShowtimesView() {
             auto itD = s_movieDurCache.find(item.getMaPhim());
             if (itD != s_movieDurCache.end()) movieDur = itD->second;
 
-            sf::Text mTitle(toSfString(movieTitle), Theme::FontPrimary, 13);
-            mTitle.setStyle(sf::Text::Bold);
-            mTitle.setFillColor(sf::Color(15, 23, 42));
-            mTitle.setPosition(pX + 86.f, ry + 26.f);
-            window.draw(mTitle);
+            float titleStartX = pX + 86.f;
+            float rColX = leftColX + 410.f;
+            float maxTitleW = (rColX - 14.f) - titleStartX;
+            unsigned int titleFontSz = Theme::scaleFont(13);
+            std::vector<sf::String> titleLines = wrapSfTextLines(Theme::FontPrimary, toSfString(movieTitle), titleFontSz, maxTitleW, sf::Text::Bold);
+            size_t shownTitleLines = std::min<size_t>(2, titleLines.size());
+            float lastLineW = 0.f;
+            for (size_t tl = 0; tl < shownTitleLines; ++tl) {
+                sf::Text mTitle(titleLines[tl], Theme::FontPrimary, titleFontSz);
+                mTitle.setStyle(sf::Text::Bold);
+                mTitle.setFillColor(sf::Color(15, 23, 42));
+                mTitle.setPosition(titleStartX, ry + 24.f + static_cast<float>(tl) * 20.f);
+                window.draw(mTitle);
+                if (tl + 1 == shownTitleLines) lastLineW = mTitle.getLocalBounds().width;
+            }
 
-            // Badge 2D Phẳng
-            float tagX = pX + 86.f + mTitle.getLocalBounds().width + 8.f;
-            RoundedRectRenderer::render(window, sf::Vector2f(tagX, ry + 26.f), sf::Vector2f(64.f, 18.f), 4.f, sf::Color(253, 242, 248), 1.f, sf::Color(251, 207, 232));
-            sf::Text tagTxt(toSfString("2D Phẳng"), Theme::FontPrimary, 9);
+            // Badge 2D Phẳng (inline only if it fits before Phòng Chiếu; otherwise neatly below title)
+            float badgeW = 64.f;
+            float tagX = titleStartX + lastLineW + 8.f;
+            float tagY = ry + 24.f + static_cast<float>(shownTitleLines - 1) * 20.f;
+            if (shownTitleLines > 1 || tagX + badgeW > rColX - 12.f) {
+                tagX = titleStartX;
+                tagY = ry + 24.f + static_cast<float>(shownTitleLines) * 20.f + 4.f;
+            }
+            RoundedRectRenderer::render(window, sf::Vector2f(tagX, tagY), sf::Vector2f(badgeW, 18.f), 4.f, sf::Color(253, 242, 248), 1.f, sf::Color(251, 207, 232));
+            sf::Text tagTxt(toSfString("2D Phẳng"), Theme::FontPrimary, Theme::scaleFont(9));
             tagTxt.setStyle(sf::Text::Bold);
             tagTxt.setFillColor(sf::Color(219, 39, 119));
-            tagTxt.setPosition(tagX + 6.f, ry + 28.f);
+            tagTxt.setPosition(tagX + 6.f, tagY + 2.f);
             window.draw(tagTxt);
-
-            sf::Text mSub(toSfString(movieGenre + " • " + std::to_string(movieDur) + "p"), Theme::FontPrimary, 11);
-            mSub.setFillColor(sf::Color(100, 116, 139));
-            mSub.setPosition(pX + 86.f, ry + 54.f);
-            window.draw(mSub);
 
             // Col 3: Phòng chiếu
             std::string roomName = item.getMaPhong();
@@ -1279,22 +1328,19 @@ void CinemaUIApp::renderShowtimesView() {
             auto itS = s_roomSeatCache.find(item.getMaPhong());
             if (itS != s_roomSeatCache.end()) roomSeats = itS->second;
 
-            float rColX = leftColX + 410.f;
+            float tColX = leftColX + 624.f;
             sf::RectangleShape rIc(sf::Vector2f(10.f, 10.f));
             rIc.setPosition(rColX, ry + 36.f);
             rIc.setFillColor(sf::Color(2, 132, 199));
             window.draw(rIc);
 
-            sf::Text rTxt(toSfString(roomName), Theme::FontPrimary, 12);
+            float maxRoomW = (tColX - 14.f) - (rColX + 16.f);
+            unsigned int roomFontSz = Theme::scaleFont(12);
+            sf::Text rTxt(wrapSfTextString(Theme::FontPrimary, toSfString(roomName), roomFontSz, maxRoomW, 2, sf::Text::Bold), Theme::FontPrimary, roomFontSz);
             rTxt.setStyle(sf::Text::Bold);
             rTxt.setFillColor(sf::Color(15, 23, 42));
             rTxt.setPosition(rColX + 16.f, ry + 32.f);
             window.draw(rTxt);
-
-            sf::Text rSub(toSfString(std::to_string(roomSeats) + " ghế • Tiêu chuẩn"), Theme::FontSecondary, 10);
-            rSub.setFillColor(sf::Color(100, 116, 139));
-            rSub.setPosition(rColX + 16.f, ry + 56.f);
-            window.draw(rSub);
 
             // Warning badge if room is in TamNgung
             bool isRoomPaused = false;
@@ -1305,27 +1351,27 @@ void CinemaUIApp::renderShowtimesView() {
                 }
             }
             if (isRoomPaused) {
-                RoundedRectRenderer::render(window, sf::Vector2f(rColX + 16.f, ry + 76.f), sf::Vector2f(170.f, 20.f), 4.f, sf::Color(254, 242, 242), 1.f, sf::Color(252, 165, 165));
-                sf::Text warnBadge(toSfString("⚠️ Tạm ngưng (Đề nghị đổi phòng)"), Theme::FontPrimary, 9);
+                sf::Text warnBadge(toSfString("Tạm ngưng"), Theme::FontPrimary, Theme::scaleFont(9));
                 warnBadge.setStyle(sf::Text::Bold);
                 warnBadge.setFillColor(sf::Color(220, 38, 38));
-                warnBadge.setPosition(rColX + 20.f, ry + 79.f);
+                sf::FloatRect wb = warnBadge.getLocalBounds();
+                float badgeW = std::round(26.f + wb.width);
+                RoundedRectRenderer::render(window, sf::Vector2f(rColX + 16.f, ry + 76.f), sf::Vector2f(badgeW, 20.f), 4.f, sf::Color(254, 242, 242), 1.f, sf::Color(252, 165, 165));
+                sf::CircleShape warnDot(3.f);
+                warnDot.setFillColor(sf::Color(220, 38, 38));
+                warnDot.setPosition(rColX + 23.f, ry + 83.f);
+                window.draw(warnDot);
+                warnBadge.setPosition(std::round(rColX + 34.f - wb.left), std::round(ry + 76.f + (20.f - wb.height) / 2.f - wb.top));
                 window.draw(warnBadge);
             }
 
             // Col 4: Khung giờ chiếu
-            float tColX = leftColX + 600.f;
             std::string timeSpan = item.getGioBatDau() + " -> " + item.getGioKetThuc();
-            sf::Text tTxt(toSfString(timeSpan), Theme::FontPrimary, 13);
+            sf::Text tTxt(toSfString(timeSpan), Theme::FontPrimary, Theme::scaleFont(13));
             tTxt.setStyle(sf::Text::Bold);
             tTxt.setFillColor(sf::Color(15, 23, 42));
             tTxt.setPosition(tColX, ry + 34.f);
             window.draw(tTxt);
-
-            sf::Text tDate(toSfString("Ngày: " + item.getNgayChieu()), Theme::FontSecondary, 10);
-            tDate.setFillColor(sf::Color(100, 116, 139));
-            tDate.setPosition(tColX, ry + 58.f);
-            window.draw(tDate);
 
             // Col 5: Thao tác (Vector Sửa/Pencil & Xóa/Trash like Phim & Thể Loại)
             float aColX = leftColX + 780.f;
@@ -1349,7 +1395,7 @@ void CinemaUIApp::renderShowtimesView() {
         char pageInfoBuf[64];
         snprintf(pageInfoBuf, sizeof(pageInfoBuf), "Hiển thị %d - %d trong tổng số %d suất chiếu",
                  totalVisible == 0 ? 0 : (startIdx + 1), endIdx, totalVisible);
-        sf::Text pInfo(toSfString(pageInfoBuf), Theme::FontSecondary, 11);
+        sf::Text pInfo(toSfString(pageInfoBuf), Theme::FontSecondary, Theme::scaleFont(11));
         pInfo.setFillColor(sf::Color(100, 116, 139));
         pInfo.setPosition(leftColX + 20.f, footPagingY + 4.f);
         window.draw(pInfo);
@@ -1357,11 +1403,11 @@ void CinemaUIApp::renderShowtimesView() {
         float btnSz = 28.f;
         float btnGap = 6.f;
         float totalPagingW = (totalPages + 2) * btnSz + (totalPages + 1) * btnGap;
-        float pgX = leftColX + (leftColW - totalPagingW) / 2.f;
+        float pgX = leftColX + leftColW - 20.f - totalPagingW;
 
         // Prev Button '<'
         RoundedRectRenderer::render(window, sf::Vector2f(pgX, footPagingY), sf::Vector2f(btnSz, btnSz), 6.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
-        sf::Text prevTxt("<", Theme::FontPrimary, 12);
+        sf::Text prevTxt("<", Theme::FontPrimary, Theme::scaleFont(12));
         prevTxt.setStyle(sf::Text::Bold);
         prevTxt.setFillColor(sf::Color(100, 116, 139));
         prevTxt.setPosition(pgX + 9.f, footPagingY + 4.f);
@@ -1373,7 +1419,7 @@ void CinemaUIApp::renderShowtimesView() {
             RoundedRectRenderer::render(window, sf::Vector2f(pbX, footPagingY), sf::Vector2f(btnSz, btnSz), 6.f,
                                         isCurP ? sf::Color(2, 132, 199) : sf::Color::White,
                                         1.f, isCurP ? sf::Color(2, 132, 199) : sf::Color(226, 232, 240));
-            sf::Text pNum(std::to_string(p + 1), Theme::FontPrimary, 11);
+            sf::Text pNum(std::to_string(p + 1), Theme::FontPrimary, Theme::scaleFont(11));
             pNum.setStyle(sf::Text::Bold);
             pNum.setFillColor(isCurP ? sf::Color::White : sf::Color(71, 85, 105));
             pNum.setPosition(pbX + (p >= 9 ? 6.f : 9.f), footPagingY + 4.f);
@@ -1383,7 +1429,7 @@ void CinemaUIApp::renderShowtimesView() {
         // Next Button '>'
         float nextBtnX = pgX + (totalPages + 1) * (btnSz + btnGap);
         RoundedRectRenderer::render(window, sf::Vector2f(nextBtnX, footPagingY), sf::Vector2f(btnSz, btnSz), 6.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
-        sf::Text nextTxt(">", Theme::FontPrimary, 12);
+        sf::Text nextTxt(">", Theme::FontPrimary, Theme::scaleFont(12));
         nextTxt.setStyle(sf::Text::Bold);
         nextTxt.setFillColor(sf::Color(100, 116, 139));
         nextTxt.setPosition(nextBtnX + 9.f, footPagingY + 4.f);
@@ -1398,7 +1444,7 @@ void CinemaUIApp::renderShowtimesView() {
         lDot.setPosition(leftColX + 20.f, cardY + 16.f);
         window.draw(lDot);
 
-        sf::Text lTitle(toSfString("Timeline Phòng Chiếu Trực Quan"), Theme::FontPrimary, 15);
+        sf::Text lTitle(toSfString("Timeline Phòng Chiếu Trực Quan"), Theme::FontPrimary, Theme::scaleFont(15));
         lTitle.setStyle(sf::Text::Bold);
         lTitle.setFillColor(sf::Color(15, 23, 42));
         lTitle.setPosition(leftColX + 34.f, cardY + 10.f);
@@ -1408,16 +1454,11 @@ void CinemaUIApp::renderShowtimesView() {
         if (!stDateFilterVal.empty()) showtimeTimelineDate = stDateFilterVal;
         std::string curDateDisplay = showtimeTimelineDate;
 
-        sf::Text lSub(toSfString("Lịch vận hành trực quan theo phòng • Nhấp ô suất chiếu để xem & sửa"), Theme::FontSecondary, 11);
-        lSub.setFillColor(sf::Color(100, 116, 139));
-        lSub.setPosition(leftColX + 34.f, cardY + 28.f);
-        window.draw(lSub);
-
         // Date Navigator on top right: [<] [Ngày: DD/MM/YYYY] [>]
         float dtNavStartX = leftColX + leftColW - 190.f;
         // Button '<'
         RoundedRectRenderer::render(window, sf::Vector2f(dtNavStartX, cardY + 12.f), sf::Vector2f(24.f, 24.f), 6.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
-        sf::Text prevDayTxt("<", Theme::FontPrimary, 12);
+        sf::Text prevDayTxt("<", Theme::FontPrimary, Theme::scaleFont(12));
         prevDayTxt.setStyle(sf::Text::Bold);
         prevDayTxt.setFillColor(sf::Color(2, 132, 199));
         prevDayTxt.setPosition(dtNavStartX + 7.f, cardY + 15.f);
@@ -1425,7 +1466,7 @@ void CinemaUIApp::renderShowtimesView() {
 
         // Date Display Badge
         RoundedRectRenderer::render(window, sf::Vector2f(dtNavStartX + 28.f, cardY + 12.f), sf::Vector2f(130.f, 24.f), 6.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
-        sf::Text dtBadgeTxt(toSfString("Ngày: " + curDateDisplay), Theme::FontPrimary, 10);
+        sf::Text dtBadgeTxt(toSfString("Ngày: " + curDateDisplay), Theme::FontPrimary, Theme::scaleFont(10));
         dtBadgeTxt.setStyle(sf::Text::Bold);
         dtBadgeTxt.setFillColor(sf::Color(2, 132, 199));
         sf::FloatRect dtb = dtBadgeTxt.getLocalBounds();
@@ -1434,7 +1475,7 @@ void CinemaUIApp::renderShowtimesView() {
 
         // Button '>'
         RoundedRectRenderer::render(window, sf::Vector2f(dtNavStartX + 162.f, cardY + 12.f), sf::Vector2f(24.f, 24.f), 6.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
-        sf::Text nextDayTxt(">", Theme::FontPrimary, 12);
+        sf::Text nextDayTxt(">", Theme::FontPrimary, Theme::scaleFont(12));
         nextDayTxt.setStyle(sf::Text::Bold);
         nextDayTxt.setFillColor(sf::Color(2, 132, 199));
         nextDayTxt.setPosition(dtNavStartX + 169.f, cardY + 15.f);
@@ -1442,15 +1483,15 @@ void CinemaUIApp::renderShowtimesView() {
 
         // Time Ruler: 08:00 to 24:00 (16 hours = 960 mins)
         float rulerY = cardY + 50.f;
-        float tlStartX = leftColX + 116.f;
-        float tlW = 744.f;
+        float tlStartX = leftColX + 168.f;
+        float tlW = 692.f;
         RoundedRectRenderer::render(window, sf::Vector2f(tlStartX, rulerY), sf::Vector2f(tlW, 22.f), 6.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
 
         for (int h = 8; h <= 24; h += 2) {
             float hx = tlStartX + ((h - 8) / 16.f) * tlW;
             char hBuf[8];
             snprintf(hBuf, sizeof(hBuf), "%02d:00", h % 24);
-            sf::Text hTxt(hBuf, Theme::FontPrimary, 10);
+            sf::Text hTxt(hBuf, Theme::FontPrimary, Theme::scaleFont(10));
             hTxt.setStyle(sf::Text::Bold);
             hTxt.setFillColor(sf::Color(100, 116, 139));
             sf::FloatRect hb = hTxt.getLocalBounds();
@@ -1470,18 +1511,13 @@ void CinemaUIApp::renderShowtimesView() {
 
             // Room Info (Left column)
             RoundedRectRenderer::render(window, sf::Vector2f(leftColX + 16.f, ly + 8.f), sf::Vector2f(42.f, 18.f), 4.f, sf::Color(224, 242, 254), 1.f, sf::Color(186, 230, 253));
-            sf::Text rCode(roomList[r].getMaPhong(), Theme::FontPrimary, 10);
+            sf::Text rCode(roomList[r].getMaPhong(), Theme::FontPrimary, Theme::scaleFont(10));
             rCode.setStyle(sf::Text::Bold);
             rCode.setFillColor(sf::Color(2, 132, 199));
             rCode.setPosition(leftColX + 22.f, ly + 10.f);
             window.draw(rCode);
 
-            sf::Text rCap(toSfString(std::to_string(roomList[r].getSucChua()) + " ghế"), Theme::FontSecondary, 9);
-            rCap.setFillColor(sf::Color(100, 116, 139));
-            rCap.setPosition(leftColX + 62.f, ly + 10.f);
-            window.draw(rCap);
-
-            sf::Text rName(toSfString(roomList[r].getTenPhong()), Theme::FontPrimary, 11);
+            sf::Text rName(stFitText(roomList[r].getTenPhong(), 11, (tlStartX - 12.f) - (leftColX + 16.f), true), Theme::FontPrimary, Theme::scaleFont(11));
             rName.setStyle(sf::Text::Bold);
             rName.setFillColor(sf::Color(15, 23, 42));
             rName.setPosition(leftColX + 16.f, ly + 30.f);
@@ -1534,7 +1570,7 @@ void CinemaUIApp::renderShowtimesView() {
                 if (itT != s_movieTitleCache.end()) mTitleStr = itT->second;
 
                 std::string titleCombined = st.getMaSuatChieu() + " • " + mTitleStr;
-                sf::Text mTitle(stFitText(titleCombined, 10, bw - 10.f, true), Theme::FontPrimary, 10);
+                sf::Text mTitle(stFitText(titleCombined, 10, bw - 10.f, true), Theme::FontPrimary, Theme::scaleFont(10));
                 mTitle.setStyle(sf::Text::Bold);
                 mTitle.setFillColor(isSel ? sf::Color::White : sf::Color(15, 23, 42));
                 mTitle.setPosition(bx + 6.f, by + 6.f);
@@ -1542,7 +1578,7 @@ void CinemaUIApp::renderShowtimesView() {
 
                 // Time text
                 std::string timeText = st.getGioBatDau() + " - " + st.getGioKetThuc();
-                sf::Text tTxt(stFitText(timeText, 9, bw - 10.f, false), Theme::FontPrimary, 9);
+                sf::Text tTxt(stFitText(timeText, 9, bw - 10.f, false), Theme::FontPrimary, Theme::scaleFont(9));
                 tTxt.setFillColor(isSel ? sf::Color(224, 242, 254) : sf::Color(71, 85, 105));
                 tTxt.setPosition(bx + 6.f, by + 24.f);
                 window.draw(tTxt);
@@ -1551,7 +1587,7 @@ void CinemaUIApp::renderShowtimesView() {
 
         // Timeline footer note
         float footTlY = cardY + cardH - 32.f;
-        sf::Text tlNote(toSfString("Ghi chú: Bản đồ hiển thị từ 08:00 đến 24:00. Bấm < hoặc > để xem ngày khác."), Theme::FontSecondary, 11);
+        sf::Text tlNote(toSfString("Ghi chú: Bản đồ hiển thị từ 08:00 đến 24:00. Bấm < hoặc > để xem ngày khác."), Theme::FontSecondary, Theme::scaleFont(11));
         tlNote.setFillColor(sf::Color(100, 116, 139));
         tlNote.setPosition(leftColX + 20.f, footTlY + 2.f);
         window.draw(tlNote);
@@ -1565,7 +1601,7 @@ void CinemaUIApp::renderShowtimesView() {
         lDot.setPosition(leftColX + 20.f, cardY + 18.f);
         window.draw(lDot);
 
-        sf::Text lTitle(toSfString("Lịch Chiếu Phân Bổ Theo Phim"), Theme::FontPrimary, 15);
+        sf::Text lTitle(toSfString("Lịch Chiếu Phân Bổ Theo Phim"), Theme::FontPrimary, Theme::scaleFont(15));
         lTitle.setStyle(sf::Text::Bold);
         lTitle.setFillColor(sf::Color(15, 23, 42));
         lTitle.setPosition(leftColX + 34.f, cardY + 12.f);
@@ -1575,16 +1611,11 @@ void CinemaUIApp::renderShowtimesView() {
         snprintf(cntMBuf, sizeof(cntMBuf), "%zu Phim đang chiếu", movieList.size());
         float cMBX = leftColX + 34.f + lTitle.getLocalBounds().width + 10.f;
         RoundedRectRenderer::render(window, sf::Vector2f(cMBX, cardY + 13.f), sf::Vector2f(130.f, 22.f), 11.f, sf::Color(224, 242, 254), 1.f, sf::Color(186, 230, 253));
-        sf::Text cMBTxt(toSfString(cntMBuf), Theme::FontPrimary, 10);
+        sf::Text cMBTxt(toSfString(cntMBuf), Theme::FontPrimary, Theme::scaleFont(10));
         cMBTxt.setStyle(sf::Text::Bold);
         cMBTxt.setFillColor(sf::Color(2, 132, 199));
         cMBTxt.setPosition(cMBX + 8.f, cardY + 16.f);
         window.draw(cMBTxt);
-
-        sf::Text lNote(toSfString("Nhấp khung giờ để xem & sửa"), Theme::FontSecondary, 11);
-        lNote.setFillColor(sf::Color(148, 163, 184));
-        lNote.setPosition(leftColX + leftColW - lNote.getLocalBounds().width - 20.f, cardY + 14.f);
-        window.draw(lNote);
 
         // Movie cards (3 movies per page for doubled poster display)
         int totalMovies = static_cast<int>(movieList.size());
@@ -1623,7 +1654,7 @@ void CinemaUIApp::renderShowtimesView() {
             }
 
             // Movie title
-            sf::Text mTitle(toSfString(movie.getTenPhim()), Theme::FontPrimary, 14);
+            sf::Text mTitle(toSfString(movie.getTenPhim()), Theme::FontPrimary, Theme::scaleFont(14));
             mTitle.setStyle(sf::Text::Bold);
             mTitle.setFillColor(sf::Color(15, 23, 42));
             mTitle.setPosition(pX + 96.f, cy + 18.f);
@@ -1633,7 +1664,7 @@ void CinemaUIApp::renderShowtimesView() {
             std::string mGenre = "Tình Cảm";
             auto itG = s_genreCache.find(movie.getMaPhim());
             if (itG != s_genreCache.end()) mGenre = itG->second;
-            sf::Text mSub(toSfString(mGenre + " • " + std::to_string(movie.getThoiLuong()) + " phút"), Theme::FontSecondary, 11);
+            sf::Text mSub(toSfString(mGenre + " • " + std::to_string(movie.getThoiLuong()) + " phút"), Theme::FontSecondary, Theme::scaleFont(11));
             mSub.setFillColor(sf::Color(100, 116, 139));
             mSub.setPosition(pX + 96.f, cy + 42.f);
             window.draw(mSub);
@@ -1644,7 +1675,7 @@ void CinemaUIApp::renderShowtimesView() {
             float addBtnW = 120.f;
             float addBtnH = 28.f;
             RoundedRectRenderer::render(window, sf::Vector2f(addBtnX, addBtnY), sf::Vector2f(addBtnW, addBtnH), 6.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
-            sf::Text addBtnTxt(toSfString("+ Thêm suất"), Theme::FontPrimary, 11);
+            sf::Text addBtnTxt(toSfString("+ Thêm suất"), Theme::FontPrimary, Theme::scaleFont(11));
             addBtnTxt.setStyle(sf::Text::Bold);
             addBtnTxt.setFillColor(sf::Color(2, 132, 199));
             sf::FloatRect abB = addBtnTxt.getLocalBounds();
@@ -1676,27 +1707,18 @@ void CinemaUIApp::renderShowtimesView() {
 
                     // Line 1: Show hours only (e.g. 09:00 - 11:07)
                     std::string timeRange = st.getGioBatDau() + " - " + st.getGioKetThuc();
-                    sf::Text tTxt(timeRange, Theme::FontPrimary, 11);
+                    sf::Text tTxt(timeRange, Theme::FontPrimary, Theme::scaleFont(11));
                     tTxt.setStyle(sf::Text::Bold);
                     tTxt.setFillColor(isSel ? sf::Color::White : sf::Color(15, 23, 42));
                     tTxt.setPosition(px + 8.f, pillY + 5.f);
                     window.draw(tTxt);
-
-                    // Line 2: Room only (e.g. R01 • Phòng 01)
-                    std::string rName = st.getMaPhong();
-                    auto itR = s_roomNameCache.find(st.getMaPhong());
-                    if (itR != s_roomNameCache.end()) rName = itR->second;
-                    sf::Text rTxt(stFitText(rName, 10, pillW - 16.f, false), Theme::FontSecondary, 10);
-                    rTxt.setFillColor(isSel ? sf::Color(224, 242, 254) : sf::Color(100, 116, 139));
-                    rTxt.setPosition(px + 8.f, pillY + 23.f);
-                    window.draw(rTxt);
 
                     pIdx++;
                 }
             }
 
             if (totalStForMovie == 0) {
-                sf::Text noSt(toSfString("Chưa có suất chiếu nào được xếp cho phim này"), Theme::FontSecondary, 11);
+                sf::Text noSt(toSfString("Chưa có suất chiếu nào được xếp cho phim này"), Theme::FontSecondary, Theme::scaleFont(11));
                 noSt.setFillColor(sf::Color(148, 163, 184));
                 noSt.setPosition(pillStartX, pillY + 12.f);
                 window.draw(noSt);
@@ -1708,7 +1730,7 @@ void CinemaUIApp::renderShowtimesView() {
         char pageInfoBuf[64];
         snprintf(pageInfoBuf, sizeof(pageInfoBuf), "Hiển thị %d - %d trong tổng số %d phim",
                  totalMovies == 0 ? 0 : (startM + 1), endM, totalMovies);
-        sf::Text pInfo(toSfString(pageInfoBuf), Theme::FontSecondary, 11);
+        sf::Text pInfo(toSfString(pageInfoBuf), Theme::FontSecondary, Theme::scaleFont(11));
         pInfo.setFillColor(sf::Color(100, 116, 139));
         pInfo.setPosition(leftColX + 20.f, footPagingY + 4.f);
         window.draw(pInfo);
@@ -1716,11 +1738,11 @@ void CinemaUIApp::renderShowtimesView() {
         float btnSz = 28.f;
         float btnGap = 6.f;
         float totalPagingW = (totalPages + 2) * btnSz + (totalPages + 1) * btnGap;
-        float pgX = leftColX + (leftColW - totalPagingW) / 2.f;
+        float pgX = leftColX + leftColW - 20.f - totalPagingW;
 
         // Prev Button '<'
         RoundedRectRenderer::render(window, sf::Vector2f(pgX, footPagingY), sf::Vector2f(btnSz, btnSz), 6.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
-        sf::Text prevTxt("<", Theme::FontPrimary, 12);
+        sf::Text prevTxt("<", Theme::FontPrimary, Theme::scaleFont(12));
         prevTxt.setStyle(sf::Text::Bold);
         prevTxt.setFillColor(sf::Color(100, 116, 139));
         prevTxt.setPosition(pgX + 9.f, footPagingY + 4.f);
@@ -1732,7 +1754,7 @@ void CinemaUIApp::renderShowtimesView() {
             RoundedRectRenderer::render(window, sf::Vector2f(pbX, footPagingY), sf::Vector2f(btnSz, btnSz), 6.f,
                                         isCurP ? sf::Color(2, 132, 199) : sf::Color::White,
                                         1.f, isCurP ? sf::Color(2, 132, 199) : sf::Color(226, 232, 240));
-            sf::Text pNum(std::to_string(p + 1), Theme::FontPrimary, 11);
+            sf::Text pNum(std::to_string(p + 1), Theme::FontPrimary, Theme::scaleFont(11));
             pNum.setStyle(sf::Text::Bold);
             pNum.setFillColor(isCurP ? sf::Color::White : sf::Color(71, 85, 105));
             pNum.setPosition(pbX + (p >= 9 ? 6.f : 9.f), footPagingY + 4.f);
@@ -1742,7 +1764,7 @@ void CinemaUIApp::renderShowtimesView() {
         // Next Button '>'
         float nextBtnX = pgX + (totalPages + 1) * (btnSz + btnGap);
         RoundedRectRenderer::render(window, sf::Vector2f(nextBtnX, footPagingY), sf::Vector2f(btnSz, btnSz), 6.f, sf::Color(248, 250, 252), 1.f, sf::Color(226, 232, 240));
-        sf::Text nextTxt(">", Theme::FontPrimary, 12);
+        sf::Text nextTxt(">", Theme::FontPrimary, Theme::scaleFont(12));
         nextTxt.setStyle(sf::Text::Bold);
         nextTxt.setFillColor(sf::Color(100, 116, 139));
         nextTxt.setPosition(nextBtnX + 9.f, footPagingY + 4.f);
@@ -1761,20 +1783,12 @@ void CinemaUIApp::renderShowtimesView() {
 
     sf::Text rTitle;
     rTitle.setFont(Theme::FontPrimary);
-    rTitle.setCharacterSize(16);
+    rTitle.setCharacterSize(Theme::scaleFont(16));
     rTitle.setStyle(sf::Text::Bold);
     rTitle.setFillColor(sf::Color(15, 23, 42));
     rTitle.setString(toSfString("Chi Tiết & Xếp Lịch Suất Chiếu"));
     rTitle.setPosition(rightColX + 34.f, cardY + 12.f);
     window.draw(rTitle);
-
-    sf::Text rSub;
-    rSub.setFont(Theme::FontPrimary);
-    rSub.setCharacterSize(11);
-    rSub.setFillColor(sf::Color(100, 116, 139));
-    rSub.setString(toSfString("Quản trị thời gian chiếu và phòng máy CineOS"));
-    rSub.setPosition(rightColX + 34.f, cardY + 34.f);
-    window.draw(rSub);
 
     // Current Selection Pill
     bool isEditMode = (selectedShowtimeRowIdx >= 0 && selectedShowtimeRowIdx < static_cast<int>(showtimeList.size()));
@@ -1786,7 +1800,7 @@ void CinemaUIApp::renderShowtimesView() {
     sf::Color badgeText = isEditMode ? sf::Color(2, 132, 199) : sf::Color(22, 163, 74);
 
     RoundedRectRenderer::render(window, sf::Vector2f(rightColX + rightColW - 140.f, cardY + 14.f), sf::Vector2f(120.f, 24.f), 12.f, badgeBg, 1.f, badgeBorder);
-    sf::Text curSelTxt(toSfString(curSelCode), Theme::FontPrimary, 11);
+    sf::Text curSelTxt(toSfString(curSelCode), Theme::FontPrimary, Theme::scaleFont(11));
     curSelTxt.setStyle(sf::Text::Bold);
     curSelTxt.setFillColor(badgeText);
     sf::FloatRect csB = curSelTxt.getLocalBounds();
@@ -1797,7 +1811,7 @@ void CinemaUIApp::renderShowtimesView() {
     float formX = rightColX + 20.f;
     float formW = rightColW - 40.f;
 
-    sf::Text lblMovie(toSfString("CHỌN PHIM CHIẾU *"), Theme::FontPrimary, 11);
+    sf::Text lblMovie(toSfString("CHỌN PHIM CHIẾU *"), Theme::FontPrimary, Theme::scaleFont(11));
     lblMovie.setStyle(sf::Text::Bold);
     lblMovie.setFillColor(sf::Color(71, 85, 105));
     lblMovie.setPosition(formX, ST_FORM_MOVIE_LBL_Y);
@@ -1814,13 +1828,9 @@ void CinemaUIApp::renderShowtimesView() {
         }
     }
     int curDur = (!movieList.empty() && activeMovieIdx >= 0 && activeMovieIdx < static_cast<int>(movieList.size())) ? movieList[activeMovieIdx].getThoiLuong() : 120;
-    sf::Text mInfo(toSfString("Thời lượng gốc: " + std::to_string(curDur) + " phút   •   Hỗ trợ: 2D, 3D, IMAX Laser"), Theme::FontPrimary, 11);
-    mInfo.setFillColor(sf::Color(100, 116, 139));
-    mInfo.setPosition(formX, ST_FORM_MOVIE_INFO_Y);
-    window.draw(mInfo);
 
     // Form Field 2: PHÒNG CHIẾU VẬN HÀNH *
-    sf::Text lblRoom(toSfString("PHÒNG CHIẾU VẬN HÀNH *"), Theme::FontPrimary, 11);
+    sf::Text lblRoom(toSfString("PHÒNG CHIẾU VẬN HÀNH *"), Theme::FontPrimary, Theme::scaleFont(11));
     lblRoom.setStyle(sf::Text::Bold);
     lblRoom.setFillColor(sf::Color(71, 85, 105));
     lblRoom.setPosition(formX, ST_FORM_ROOM_LBL_Y);
@@ -1828,23 +1838,15 @@ void CinemaUIApp::renderShowtimesView() {
 
     if (stRoomFormDropdown) stRoomFormDropdown->draw(window);
 
-    int rIdx = stRoomFormDropdown ? stRoomFormDropdown->getSelectedIndex() : stFormRoomIdx;
-    if (rIdx < 0 || rIdx >= static_cast<int>(roomList.size())) rIdx = 0;
-    int curRoomCap = (!roomList.empty()) ? roomList[rIdx].getSucChua() : 100;
-    sf::Text rInfo(toSfString("Sức chứa: " + std::to_string(curRoomCap) + " ghế   •   Máy chiếu Laser 4K Dolby Atmos"), Theme::FontPrimary, 11);
-    rInfo.setFillColor(sf::Color(100, 116, 139));
-    rInfo.setPosition(formX, ST_FORM_ROOM_INFO_Y);
-    window.draw(rInfo);
-
     // Form Field 3: Row: NGÀY CHIẾU * & GIỜ BẮT ĐẦU *
     float halfFormW = (formW - 14.f) / 2.f;
-    sf::Text lblDate(toSfString("NGÀY CHIẾU *"), Theme::FontPrimary, 11);
+    sf::Text lblDate(toSfString("NGÀY CHIẾU *"), Theme::FontPrimary, Theme::scaleFont(11));
     lblDate.setStyle(sf::Text::Bold);
     lblDate.setFillColor(sf::Color(71, 85, 105));
     lblDate.setPosition(formX, ST_FORM_DATE_LBL_Y);
     window.draw(lblDate);
 
-    sf::Text lblTime(toSfString("GIỜ BẮT ĐẦU *"), Theme::FontPrimary, 11);
+    sf::Text lblTime(toSfString("GIỜ BẮT ĐẦU *"), Theme::FontPrimary, Theme::scaleFont(11));
     lblTime.setStyle(sf::Text::Bold);
     lblTime.setFillColor(sf::Color(71, 85, 105));
     lblTime.setPosition(formX + halfFormW + 14.f, ST_FORM_DATE_LBL_Y);
@@ -1857,7 +1859,7 @@ void CinemaUIApp::renderShowtimesView() {
     float estY = ST_FORM_EST_Y;
     RoundedRectRenderer::render(window, sf::Vector2f(formX, estY), sf::Vector2f(formW, ST_FORM_EST_H), 10.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
 
-    sf::Text estLbl(toSfString("GIỜ KẾT THÚC DỰ KIẾN"), Theme::FontPrimary, 11);
+    sf::Text estLbl(toSfString("GIỜ KẾT THÚC DỰ KIẾN"), Theme::FontPrimary, Theme::scaleFont(11));
     estLbl.setStyle(sf::Text::Bold);
     estLbl.setFillColor(sf::Color(100, 116, 139));
     estLbl.setPosition(formX + 16.f, estY + 12.f);
@@ -1886,18 +1888,11 @@ void CinemaUIApp::renderShowtimesView() {
         snprintf(timeFinBuf, sizeof(timeFinBuf), "%02d:%02d:00  %s", eH, eM, periodStr.c_str());
     }
 
-    sf::Text estTime(toSfString(timeFinBuf), Theme::FontPrimary, 18);
+    sf::Text estTime(toSfString(timeFinBuf), Theme::FontPrimary, Theme::scaleFont(18));
     estTime.setStyle(sf::Text::Bold);
     estTime.setFillColor(sf::Color(2, 132, 199));
     estTime.setPosition(formX + 16.f, estY + 30.f);
     window.draw(estTime);
-
-    char calcFormula[64];
-    snprintf(calcFormula, sizeof(calcFormula), "Tự tính: %d phút phim = %d phút", curDur, curDur);
-    sf::Text estFormula(toSfString(calcFormula), Theme::FontPrimary, 11);
-    estFormula.setFillColor(sf::Color(100, 116, 139));
-    estFormula.setPosition(formX + 16.f, estY + 58.f);
-    window.draw(estFormula);
 
     // Hourglass icon
     sf::ConvexShape hgTop(3);
@@ -1933,51 +1928,41 @@ void CinemaUIApp::renderShowtimesView() {
     RoundedRectRenderer::render(window, sf::Vector2f(c1X, kpiY), sf::Vector2f(kpiCardW, kpiH), 12.f,
                                 sf::Color(238, 246, 255), 1.5f, sf::Color(186, 230, 253));
 
-    sf::Text c1Lbl(toSfString("TỔNG SUẤT CHIẾU"), Theme::FontSecondary, 10);
+    sf::Text c1Lbl(toSfString("TỔNG SUẤT CHIẾU"), Theme::FontSecondary, Theme::scaleFont(10));
     c1Lbl.setStyle(sf::Text::Bold); c1Lbl.setFillColor(sf::Color(2, 132, 199));
     c1Lbl.setPosition(c1X + 20.f, kpiY + 11.f);
     window.draw(c1Lbl);
 
     char c1ValBuf[64];
     snprintf(c1ValBuf, sizeof(c1ValBuf), "%02zu suất / %zu phòng", showtimeList.size(), roomList.size());
-    sf::Text c1Val(toSfString(c1ValBuf), Theme::FontPrimary, 15);
+    sf::Text c1Val(toSfString(c1ValBuf), Theme::FontPrimary, Theme::scaleFont(15));
     c1Val.setStyle(sf::Text::Bold); c1Val.setFillColor(sf::Color(12, 74, 110));
     c1Val.setPosition(c1X + 20.f, kpiY + 27.f);
     window.draw(c1Val);
-
-    sf::Text c1Sub(toSfString("100% khớp lịch vận hành CineOS"), Theme::FontSecondary, 10);
-    c1Sub.setFillColor(sf::Color(3, 105, 161));
-    c1Sub.setPosition(c1X + 20.f, kpiY + 48.f);
-    window.draw(c1Sub);
 
     // Card 2: Phòng Đang Hoạt Động (Soft Emerald Green)
     float c2X = c1X + kpiCardW + kpiGap;
     RoundedRectRenderer::render(window, sf::Vector2f(c2X, kpiY), sf::Vector2f(kpiCardW, kpiH), 12.f,
                                 sf::Color(236, 253, 245), 1.5f, sf::Color(167, 243, 208));
 
-    sf::Text c2Lbl(toSfString("PHÒNG ĐANG CHIẾU"), Theme::FontSecondary, 10);
+    sf::Text c2Lbl(toSfString("PHÒNG ĐANG CHIẾU"), Theme::FontSecondary, Theme::scaleFont(10));
     c2Lbl.setStyle(sf::Text::Bold); c2Lbl.setFillColor(sf::Color(5, 150, 105));
     c2Lbl.setPosition(c2X + 20.f, kpiY + 11.f);
     window.draw(c2Lbl);
 
     char c2ValBuf[64];
     snprintf(c2ValBuf, sizeof(c2ValBuf), "%zu/%zu phòng hoạt động", roomList.size(), roomList.size());
-    sf::Text c2Val(toSfString(c2ValBuf), Theme::FontPrimary, 15);
+    sf::Text c2Val(toSfString(c2ValBuf), Theme::FontPrimary, Theme::scaleFont(15));
     c2Val.setStyle(sf::Text::Bold); c2Val.setFillColor(sf::Color(6, 78, 59));
     c2Val.setPosition(c2X + 20.f, kpiY + 27.f);
     window.draw(c2Val);
-
-    sf::Text c2Sub(toSfString("100% sẵn sàng vận hành"), Theme::FontSecondary, 10);
-    c2Sub.setFillColor(sf::Color(16, 185, 129));
-    c2Sub.setPosition(c2X + 20.f, kpiY + 48.f);
-    window.draw(c2Sub);
 
     // Card 3: Phim Chiếu Nhiều Nhất (Soft Rose / Pink)
     float c3X = c2X + kpiCardW + kpiGap;
     RoundedRectRenderer::render(window, sf::Vector2f(c3X, kpiY), sf::Vector2f(kpiCardW, kpiH), 12.f,
                                 sf::Color(253, 242, 248), 1.5f, sf::Color(251, 207, 232));
 
-    sf::Text c3Lbl(toSfString("PHIM CHIẾU NHIỀU NHẤT"), Theme::FontSecondary, 10);
+    sf::Text c3Lbl(toSfString("PHIM CHIẾU NHIỀU NHẤT"), Theme::FontSecondary, Theme::scaleFont(10));
     c3Lbl.setStyle(sf::Text::Bold); c3Lbl.setFillColor(sf::Color(219, 39, 119));
     c3Lbl.setPosition(c3X + 20.f, kpiY + 11.f);
     window.draw(c3Lbl);
@@ -1993,51 +1978,24 @@ void CinemaUIApp::renderShowtimesView() {
     for (const auto& m : movieList) { if (m.getMaPhim() == topMovieId) { topMovieName = m.getTenPhim(); break; } }
     char c3ValBuf[64];
     snprintf(c3ValBuf, sizeof(c3ValBuf), "%s (%d suất)", topMovieName.c_str(), maxMCount);
-    sf::Text c3Val(toSfString(c3ValBuf), Theme::FontPrimary, 15);
+    sf::Text c3Val(toSfString(c3ValBuf), Theme::FontPrimary, Theme::scaleFont(15));
     c3Val.setStyle(sf::Text::Bold); c3Val.setFillColor(sf::Color(131, 24, 67));
     c3Val.setPosition(c3X + 20.f, kpiY + 27.f);
     window.draw(c3Val);
-
-    sf::Text c3Sub(toSfString("Tỷ trọng suất chiếu cao nhất"), Theme::FontSecondary, 10);
-    c3Sub.setFillColor(sf::Color(190, 24, 93));
-    c3Sub.setPosition(c3X + 20.f, kpiY + 48.f);
-    window.draw(c3Sub);
 
     // Card 4: Khung Giờ Vàng (Soft Warm Amber)
     float c4X = c3X + kpiCardW + kpiGap;
     RoundedRectRenderer::render(window, sf::Vector2f(c4X, kpiY), sf::Vector2f(kpiCardW, kpiH), 12.f,
                                 sf::Color(254, 243, 199), 1.5f, sf::Color(253, 230, 138));
 
-    sf::Text c4Lbl(toSfString("KHUNG GIỜ VÀNG"), Theme::FontSecondary, 10);
+    sf::Text c4Lbl(toSfString("KHUNG GIỜ VÀNG"), Theme::FontSecondary, Theme::scaleFont(10));
     c4Lbl.setStyle(sf::Text::Bold); c4Lbl.setFillColor(sf::Color(217, 119, 6));
     c4Lbl.setPosition(c4X + 20.f, kpiY + 11.f);
     window.draw(c4Lbl);
 
-    sf::Text c4Val(toSfString("18:00 - 21:00"), Theme::FontPrimary, 15);
+    sf::Text c4Val(toSfString("18:00 - 21:00"), Theme::FontPrimary, Theme::scaleFont(15));
     c4Val.setStyle(sf::Text::Bold); c4Val.setFillColor(sf::Color(120, 53, 15));
     c4Val.setPosition(c4X + 20.f, kpiY + 27.f);
     window.draw(c4Val);
-
-    sf::Text c4Sub(toSfString("Khung giờ cao điểm rạp"), Theme::FontSecondary, 10);
-    c4Sub.setFillColor(sf::Color(180, 83, 9));
-    c4Sub.setPosition(c4X + 20.f, kpiY + 48.f);
-    window.draw(c4Sub);
-
-    // ==========================================
-    // 8. BOTTOM COPYRIGHT BAR (y = ST_FOOTER_Y = 924.f)
-    // ==========================================
-    float footY = ST_FOOTER_Y;
-    sf::Text footCpr(toSfString("© 2025 Cinestar CineOS. Bản quyền thuộc Cinestar Cinema Complex."), Theme::FontSecondary, 11);
-    footCpr.setFillColor(sf::Color(148, 163, 184));
-    footCpr.setPosition(leftColX, footY);
-    window.draw(footCpr);
-
-    char syncInfoBuf[128];
-    snprintf(syncInfoBuf, sizeof(syncInfoBuf), "Đồng bộ thực: %zu phòng chiếu (%zu suất)  •  Hotline kỹ thuật: 1900 1234",
-             roomList.size(), showtimeList.size());
-    sf::Text footSync(toSfString(syncInfoBuf), Theme::FontSecondary, 11);
-    footSync.setFillColor(sf::Color(100, 116, 139));
-    footSync.setPosition(rightColX + rightColW - footSync.getLocalBounds().width, footY);
-    window.draw(footSync);
 }
 } // namespace UI

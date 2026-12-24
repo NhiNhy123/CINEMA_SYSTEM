@@ -189,7 +189,7 @@ inline std::string stPeriodVi(int minutes) {
 }
 
 inline sf::String stFitText(const std::string& s, unsigned int size, float maxW, bool bold) {
-    sf::Text t(toSfString(s), Theme::FontPrimary, size);
+    sf::Text t(toSfString(s), Theme::FontPrimary, Theme::scaleFont(size));
     if (bold) t.setStyle(sf::Text::Bold);
     if (t.getLocalBounds().width <= maxW) return t.getString();
     sf::String full = t.getString();

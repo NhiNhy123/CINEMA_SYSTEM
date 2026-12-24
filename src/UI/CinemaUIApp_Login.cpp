@@ -17,7 +17,7 @@ void CinemaUIApp::setupLoginView() {
         sf::Vector2f(rightX, cardY + 196.f),
         sf::Vector2f(rightW, 54.f),
         "Nhập mã nhân viên hoặc email...",
-        16
+        Theme::scaleFont(16)
     ));
     loginInputUser->setTextInset(48.f);
     loginInputUser->setCornerRadius(10.f);
@@ -73,7 +73,7 @@ void CinemaUIApp::setupLoginView() {
         sf::Color(203, 213, 225)
     );
     btnLogin->setFont(Theme::FontPrimary);
-    btnLogin->setFontSize(17);
+    btnLogin->setFontSize(Theme::scaleFont(17));
 
     // Handle button actions
     btnLogin->setOnClick([this]() {
@@ -151,9 +151,13 @@ bool CinemaUIApp::authenticateUser(const std::string& inputUser, const std::stri
 
     if (found) {
         isLoggedIn = true;
-        shiftIsClosed = false;
+        currentShiftId.clear();
+        currentShiftDate.clear();
+        currentShiftStartTime.clear();
+        shiftIsClosed = true;
         loginErrorMsg = "";
         loadDataFromDatabase();
+        reloadShiftReportData();
 
         if (currentUserRole == "Admin") {
             currentTab = ActiveTab::Reports;
@@ -299,7 +303,7 @@ void CinemaUIApp::renderLoginView() {
     // 2. Pill Badge: 🔑 CỔNG ĐIỀU HÀNH CỤM RẠP (perfectly centered icon + text)
     sf::Text pillText;
     pillText.setFont(Theme::FontPrimary);
-    pillText.setCharacterSize(13);
+    pillText.setCharacterSize(Theme::scaleFont(13));
     pillText.setStyle(sf::Text::Bold);
     pillText.setFillColor(sf::Color(3, 105, 161));
     pillText.setString(toSfString("CỔNG ĐIỀU HÀNH CỤM RẠP"));
@@ -342,7 +346,7 @@ void CinemaUIApp::renderLoginView() {
     // 3. Brand Text: CINESTAR & Subtitle centered in the middle
     sf::Text brandText;
     brandText.setFont(Theme::FontCinema);
-    brandText.setCharacterSize(54);
+    brandText.setCharacterSize(Theme::scaleFont(54));
     brandText.setStyle(sf::Text::Bold);
     brandText.setFillColor(sf::Color(15, 23, 42));
     brandText.setString("CINESTAR");
@@ -355,7 +359,7 @@ void CinemaUIApp::renderLoginView() {
 
     sf::Text brandSub;
     brandSub.setFont(Theme::FontPrimary);
-    brandSub.setCharacterSize(14);
+    brandSub.setCharacterSize(Theme::scaleFont(14));
     brandSub.setStyle(sf::Text::Bold);
     brandSub.setFillColor(sf::Color(110, 124, 142));
     brandSub.setString(toSfString("HỆ THỐNG QUẢN LÝ RẠP CHIẾU PHIM"));
@@ -465,7 +469,7 @@ void CinemaUIApp::renderLoginView() {
 
     sf::Text secText1;
     secText1.setFont(Theme::FontPrimary);
-    secText1.setCharacterSize(13);
+    secText1.setCharacterSize(Theme::scaleFont(13));
     secText1.setFillColor(sf::Color(100, 116, 139));
     secText1.setString(toSfString("Hệ thống bảo mật nội bộ dành cho cán bộ &"));
     sf::FloatRect st1B = secText1.getLocalBounds();
@@ -477,7 +481,7 @@ void CinemaUIApp::renderLoginView() {
 
     sf::Text secText2;
     secText2.setFont(Theme::FontPrimary);
-    secText2.setCharacterSize(13);
+    secText2.setCharacterSize(Theme::scaleFont(13));
     secText2.setFillColor(sf::Color(100, 116, 139));
     secText2.setString(toSfString("nhân viên quản trị Cinestar"));
     secText2.setScale(secText1.getScale());
@@ -491,7 +495,7 @@ void CinemaUIApp::renderLoginView() {
     // 1. Heading
     sf::Text rTitle;
     rTitle.setFont(Theme::FontPrimary);
-    rTitle.setCharacterSize(30);
+    rTitle.setCharacterSize(Theme::scaleFont(30));
     rTitle.setStyle(sf::Text::Bold);
     rTitle.setFillColor(sf::Color(15, 23, 42));
     rTitle.setString(toSfString("Đăng nhập hệ thống"));
@@ -500,7 +504,7 @@ void CinemaUIApp::renderLoginView() {
 
     sf::Text rSub;
     rSub.setFont(Theme::FontPrimary);
-    rSub.setCharacterSize(15);
+    rSub.setCharacterSize(Theme::scaleFont(15));
     rSub.setFillColor(sf::Color(100, 116, 139));
     rSub.setString(toSfString("Vui lòng xác thực tài khoản được cấp quyền quản trị cụm rạp"));
     rSub.setPosition(rightX, cardY + 114.f);
@@ -514,7 +518,7 @@ void CinemaUIApp::renderLoginView() {
 
     sf::Text idLabel;
     idLabel.setFont(Theme::FontPrimary);
-    idLabel.setCharacterSize(14);
+    idLabel.setCharacterSize(Theme::scaleFont(14));
     idLabel.setStyle(sf::Text::Bold);
     idLabel.setFillColor(sf::Color(71, 85, 105));
     idLabel.setString(toSfString("TÀI KHOẢN NHÂN SỰ"));
@@ -564,7 +568,7 @@ void CinemaUIApp::renderLoginView() {
 
     sf::Text passLabel;
     passLabel.setFont(Theme::FontPrimary);
-    passLabel.setCharacterSize(14);
+    passLabel.setCharacterSize(Theme::scaleFont(14));
     passLabel.setStyle(sf::Text::Bold);
     passLabel.setFillColor(sf::Color(71, 85, 105));
     passLabel.setString(toSfString("MẬT KHẨU TRUY CẬP"));
@@ -610,7 +614,7 @@ void CinemaUIApp::renderLoginView() {
     if (!loginErrorMsg.empty()) {
         sf::Text errText;
         errText.setFont(Theme::FontPrimary);
-        errText.setCharacterSize(14);
+        errText.setCharacterSize(Theme::scaleFont(14));
         errText.setStyle(sf::Text::Bold);
         errText.setFillColor(sf::Color(220, 38, 38));
         errText.setString(toSfString(loginErrorMsg));

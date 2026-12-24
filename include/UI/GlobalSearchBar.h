@@ -71,7 +71,7 @@ public:
 
             sf::Text xText;
             xText.setFont(*font);
-            xText.setCharacterSize(12);
+            xText.setCharacterSize(Theme::scaleFont(12));
             xText.setFillColor(Theme::TextSecondary);
             xText.setString("X");
             sf::FloatRect xb = xText.getLocalBounds();

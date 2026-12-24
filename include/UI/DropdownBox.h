@@ -34,13 +34,23 @@ private:
     std::string placeholder;
     float popupWidth;
     float popupOffsetX;
+    bool openUpward;
+
+    float getPopupTopY() const {
+        int visibleCount = std::min(static_cast<int>(options.size()), maxVisibleItems);
+        float totalHeight = static_cast<float>(visibleCount) * itemHeight;
+        if (openUpward) {
+            return std::max(8.f, position.y - totalHeight - 4.f);
+        }
+        return position.y + size.y + 4.f;
+    }
 
     void updateScrollFromMouseY(float mouseY) {
         int totalOpts = static_cast<int>(options.size());
         int maxScroll = totalOpts - maxVisibleItems;
         if (maxScroll <= 0) return;
 
-        float dropY = position.y + size.y + 4.f;
+        float dropY = getPopupTopY();
         int visibleCount = std::min(totalOpts, maxVisibleItems);
         float totalHeight = static_cast<float>(visibleCount) * itemHeight;
         float sbTrackY = dropY + 4.f;
@@ -69,7 +79,7 @@ public:
         isDraggingScrollbar(false),
         leftIcon(""),
         placeholder("-- Chọn --"),
-        popupWidth(-1.f), popupOffsetX(0.f) {}
+        popupWidth(-1.f), popupOffsetX(0.f), openUpward(false) {}
 
     void setPosition(sf::Vector2f pos) { position = pos; }
     void setSize(sf::Vector2f sz) { size = sz; }
@@ -116,6 +126,7 @@ public:
         popupWidth = width;
         popupOffsetX = offX;
     }
+    void setOpenUpward(bool up) { openUpward = up; }
     float getEffectivePopupWidth() const {
         return popupWidth > 0.f ? popupWidth : size.x;
     }
@@ -134,15 +145,16 @@ public:
         float dropHeight = static_cast<float>(visibleCount) * itemHeight;
         float px = getEffectivePopupX();
         float pw = getEffectivePopupWidth();
+        float dropY = getPopupTopY();
         return pt.x >= px - 2.f && pt.x <= px + pw + 2.f &&
-               pt.y >= position.y + size.y && pt.y <= position.y + size.y + 6.f + dropHeight;
+               pt.y >= dropY - 2.f && pt.y <= dropY + dropHeight + 2.f;
     }
 
     bool isScrollbarHit(sf::Vector2f pt) const {
         if (!isExpanded || static_cast<int>(options.size()) <= maxVisibleItems) return false;
         float px = getEffectivePopupX();
         float pw = getEffectivePopupWidth();
-        float dropY = position.y + size.y + 4.f;
+        float dropY = getPopupTopY();
         int visibleCount = std::min(static_cast<int>(options.size()), maxVisibleItems);
         float totalHeight = static_cast<float>(visibleCount) * itemHeight;
         return pt.x >= px + pw - 22.f && pt.x <= px + pw + 4.f &&
@@ -152,7 +164,7 @@ public:
     bool handleMouseMove(sf::Vector2f mousePos) {
         if (!isVisible || !isEnabled) return false;
         if (isExpanded) {
-            float dropY = position.y + size.y + 4.f;
+            float dropY = getPopupTopY();
             float px = getEffectivePopupX();
             float pw = getEffectivePopupWidth();
             int maxScroll = static_cast<int>(options.size()) - maxVisibleItems;
@@ -204,7 +216,7 @@ public:
             } else if (isExpanded && containsDropdown(mousePos)) {
                 float px = getEffectivePopupX();
                 float pw = getEffectivePopupWidth();
-                float dropY = position.y + size.y + 4.f;
+                float dropY = getPopupTopY();
                 int maxScroll = static_cast<int>(options.size()) - maxVisibleItems;
 
                 // Priority 1: Check scrollbar hit first (22px right margin)
@@ -371,7 +383,7 @@ public:
         if (!isVisible || !isExpanded || options.empty() || !font) return;
 
         int visibleCount = std::min(static_cast<int>(options.size()), maxVisibleItems);
-        float dropY = position.y + size.y + 4.f;
+        float dropY = getPopupTopY();
         float totalHeight = static_cast<float>(visibleCount) * itemHeight;
         float px = getEffectivePopupX();
         float pw = getEffectivePopupWidth();
@@ -421,10 +433,18 @@ public:
                 optText.setFillColor(isSelected ? Theme::Cyan : (isHovered ? Theme::TextPrimary : Theme::TextSecondary));
             }
 
-            std::string dispOpt = options[optIdx];
-            int maxOptChars = std::max(22, static_cast<int>((pw - 28.f) / 8.5f));
-            if (static_cast<int>(dispOpt.length()) > maxOptChars) dispOpt = dispOpt.substr(0, maxOptChars - 2) + "...";
-            optText.setString(toSfString(dispOpt));
+            sf::String fullOpt = toSfString(options[optIdx]);
+            float maxOptW = pw - 28.f;
+            optText.setString(fullOpt);
+            if (maxOptW > 20.f && optText.getLocalBounds().width > maxOptW) {
+                std::size_t n = fullOpt.getSize();
+                while (n > 1) {
+                    --n;
+                    sf::String cut = fullOpt.substring(0, n) + sf::String("...");
+                    optText.setString(cut);
+                    if (optText.getLocalBounds().width <= maxOptW) break;
+                }
+            }
 
             float tx = px + 14.f;
             float ty = iy + (itemHeight - fontSize) / 2.0f - 2.f;

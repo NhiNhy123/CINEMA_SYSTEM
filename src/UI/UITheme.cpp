@@ -1,4 +1,5 @@
 #include "../../include/UI/UITheme.h"
+#include <cmath>
 
 namespace UI {
 
@@ -98,6 +99,103 @@ bool Theme::loadFonts(const std::string& fontDir) {
 
     FontsLoaded = ok;
     return ok;
+}
+
+const sf::Texture& Theme::getActionPencilTexture() {
+    static sf::Texture pencilTex;
+    static bool ready = false;
+    if (!ready) {
+        const int icS = 26;
+        sf::Image pImg;
+        pImg.create(icS, icS, sf::Color(0, 0, 0, 0));
+        for (int py = 0; py < icS; ++py) {
+            for (int px = 0; px < icS; ++px) {
+                int pHits = 0;
+                for (int sy = 0; sy < 4; ++sy) {
+                    for (int sx = 0; sx < 4; ++sx) {
+                        float fx = (px + (sx + 0.5f) * 0.25f) - icS * 0.5f;
+                        float fy = (py + (sy + 0.5f) * 0.25f) - icS * 0.5f;
+
+                        float u = (fx - fy) * 0.70710678f;
+                        float v = (fx + fy) * 0.70710678f;
+                        bool inPencil = false;
+                        if (u >= -3.2f && u <= 5.2f && std::fabs(v) <= 2.1f) {
+                            bool border = (std::fabs(v) >= 1.0f) || (u >= 4.1f) || (std::fabs(u - 2.4f) <= 0.55f) || (std::fabs(u + 3.0f) <= 0.5f);
+                            if (border) inPencil = true;
+                        }
+                        if (u >= -6.2f && u < -3.2f) {
+                            float maxV = ((u + 6.2f) / 3.0f) * 2.1f;
+                            if (std::fabs(v) <= maxV && (std::fabs(v) >= maxV - 1.1f || u <= -4.8f)) {
+                                inPencil = true;
+                            }
+                        }
+                        if (inPencil) pHits++;
+                    }
+                }
+                if (pHits > 0) {
+                    pImg.setPixel(px, py, sf::Color(51, 65, 85, static_cast<sf::Uint8>((pHits * 255) / 16)));
+                }
+            }
+        }
+        pencilTex.loadFromImage(pImg);
+        pencilTex.setSmooth(true);
+        ready = true;
+    }
+    return pencilTex;
+}
+
+const sf::Texture& Theme::getActionTrashTexture() {
+    static sf::Texture trashTex;
+    static bool ready = false;
+    if (!ready) {
+        const int icS = 26;
+        sf::Image tImg;
+        tImg.create(icS, icS, sf::Color(0, 0, 0, 0));
+
+        auto distSeg = [](float px, float py, float ax, float ay, float bx, float by) -> float {
+            float vx = bx - ax, vy = by - ay;
+            float wx = px - ax, wy = py - ay;
+            float c1 = vx * wx + vy * wy;
+            if (c1 <= 0.f) return std::sqrt(wx * wx + wy * wy);
+            float c2 = vx * vx + vy * vy;
+            if (c2 <= c1) return std::sqrt((px - bx) * (px - bx) + (py - by) * (py - by));
+            float b = c1 / c2;
+            float pbx = ax + b * vx, pby = ay + b * vy;
+            return std::sqrt((px - pbx) * (px - pbx) + (py - pby) * (py - pby));
+        };
+
+        for (int py = 0; py < icS; ++py) {
+            for (int px = 0; px < icS; ++px) {
+                int tHits = 0;
+                for (int sy = 0; sy < 4; ++sy) {
+                    for (int sx = 0; sx < 4; ++sx) {
+                        float fx = (px + (sx + 0.5f) * 0.25f) - icS * 0.5f;
+                        float fy = (py + (sy + 0.5f) * 0.25f) - icS * 0.5f;
+
+                        bool inTrash = false;
+                        if (distSeg(fx, fy, -5.8f, -4.6f, 5.8f, -4.6f) <= 0.75f) inTrash = true;
+                        if (fy >= -7.0f && fy <= -4.6f && std::fabs(fx) <= 2.4f) {
+                            if (fy <= -5.8f || std::fabs(fx) >= 1.25f) inTrash = true;
+                        }
+                        if (distSeg(fx, fy, -4.5f, -4.2f, -3.8f, 6.2f) <= 0.7f) inTrash = true;
+                        if (distSeg(fx, fy,  4.5f, -4.2f,  3.8f, 6.2f) <= 0.7f) inTrash = true;
+                        if (distSeg(fx, fy, -3.8f,  6.2f,  3.8f, 6.2f) <= 0.7f) inTrash = true;
+                        if (distSeg(fx, fy, -1.5f, -1.8f, -1.3f, 3.8f) <= 0.6f) inTrash = true;
+                        if (distSeg(fx, fy,  1.5f, -1.8f,  1.3f, 3.8f) <= 0.6f) inTrash = true;
+
+                        if (inTrash) tHits++;
+                    }
+                }
+                if (tHits > 0) {
+                    tImg.setPixel(px, py, sf::Color(220, 38, 38, static_cast<sf::Uint8>((tHits * 255) / 16)));
+                }
+            }
+        }
+        trashTex.loadFromImage(tImg);
+        trashTex.setSmooth(true);
+        ready = true;
+    }
+    return trashTex;
 }
 
 } // namespace UI
