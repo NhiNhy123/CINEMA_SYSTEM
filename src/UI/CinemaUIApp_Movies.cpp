@@ -6,8 +6,218 @@
 #include <cmath>
 #include <iomanip>
 #include <sstream>
+#include <set>
+#include <cctype>
 
 namespace UI {
+std::string CinemaUIApp::generateNextMovieId() const {
+    std::set<std::string> existingIds;
+    int maxNum = 0;
+
+    auto considerId = [&](const std::string& rawId) {
+        size_t s = rawId.find_first_not_of(" \t\r\n");
+        if (s == std::string::npos) return;
+        std::string id = rawId.substr(s, rawId.find_last_not_of(" \t\r\n") - s + 1);
+        if (id.empty()) return;
+        existingIds.insert(id);
+
+        if ((id[0] == 'P' || id[0] == 'p') && id.size() >= 2) {
+            std::string numPart = id.substr(1);
+            bool allDigits = !numPart.empty();
+            for (unsigned char ch : numPart) {
+                if (!std::isdigit(ch)) {
+                    allDigits = false;
+                    break;
+                }
+            }
+            if (allDigits) {
+                try {
+                    int val = std::stoi(numPart);
+                    if (val > maxNum) maxNum = val;
+                } catch (...) {}
+            }
+        }
+    };
+
+    // 1. Read authoritative IDs from SQLite movies table
+    sqlite3* dbConn = nullptr;
+    if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK && dbConn) {
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(dbConn, "SELECT maPhim FROM movies;", -1, &stmt, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(stmt) == SQLITE_ROW) {
+                const char* cId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+                if (cId) considerId(cId);
+            }
+            sqlite3_finalize(stmt);
+        }
+        sqlite3_close(dbConn);
+    }
+
+    // 2. Also include loaded in-memory movieList so no collision can occur
+    for (const auto& m : movieList) {
+        considerId(m.getMaPhim());
+    }
+
+    int candidate = maxNum + 1;
+    while (candidate < maxNum + 100000) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "P%02d", candidate);
+        std::string nextId(buf);
+        if (existingIds.find(nextId) == existingIds.end()) {
+            return nextId;
+        }
+        candidate++;
+    }
+    return "P01";
+}
+
+void CinemaUIApp::syncMovieFormPositions(float cardX, float cardY, float cardW) {
+    float dy = cardY - 232.f;
+    float inputX = cardX + 136.f;
+    float inputW = cardW - 156.f;
+    float inputH = 35.f;
+    float dateW = (inputW - 10.f) / 2.f;
+
+    if (inputMovieId) {
+        inputMovieId->setPosition(sf::Vector2f(inputX, 286.f + dy));
+        inputMovieId->setSize(sf::Vector2f(inputW, inputH));
+    }
+    if (inputMovieTitle) {
+        inputMovieTitle->setPosition(sf::Vector2f(inputX, 331.f + dy));
+        inputMovieTitle->setSize(sf::Vector2f(inputW, inputH));
+    }
+    if (inputMovieDuration) {
+        inputMovieDuration->setPosition(sf::Vector2f(inputX, 376.f + dy));
+        inputMovieDuration->setSize(sf::Vector2f(inputW, inputH));
+    }
+    if (inputMovieReleaseDate) {
+        inputMovieReleaseDate->setPosition(sf::Vector2f(inputX, 421.f + dy));
+        inputMovieReleaseDate->setSize(sf::Vector2f(dateW, inputH));
+    }
+    if (inputMovieEndDate) {
+        inputMovieEndDate->setPosition(sf::Vector2f(inputX + dateW + 10.f, 421.f + dy));
+        inputMovieEndDate->setSize(sf::Vector2f(dateW, inputH));
+    }
+    if (inputMovieAgeRating) {
+        inputMovieAgeRating->setPosition(sf::Vector2f(inputX, 466.f + dy));
+        inputMovieAgeRating->setSize(sf::Vector2f(inputW, inputH));
+    }
+    if (movieFormAgeDropdown) {
+        movieFormAgeDropdown->setPosition(sf::Vector2f(inputX, 466.f + dy));
+        movieFormAgeDropdown->setSize(sf::Vector2f(inputW, inputH));
+    }
+    if (inputMovieGenre) {
+        inputMovieGenre->setPosition(sf::Vector2f(inputX, 511.f + dy));
+        inputMovieGenre->setSize(sf::Vector2f(inputW - 88.f, inputH));
+    }
+    if (btnSelectGenre) {
+        btnSelectGenre->setPosition(sf::Vector2f(inputX + inputW - 80.f, 511.f + dy));
+        btnSelectGenre->setSize(sf::Vector2f(80.f, inputH));
+    }
+    if (inputMoviePoster) {
+        inputMoviePoster->setPosition(sf::Vector2f(inputX + 58.f, 566.f + dy));
+        inputMoviePoster->setSize(sf::Vector2f(inputW - 58.f, inputH));
+    }
+    if (inputMovieDesc) {
+        inputMovieDesc->setPosition(sf::Vector2f(cardX + 20.f, 650.f + dy));
+        inputMovieDesc->setSize(sf::Vector2f(cardW - 40.f, 130.f));
+    }
+
+    float btnW = (cardW - 40.f - 12.f) / 2.0f;
+    float btnRow1Y = 796.f + dy;
+    float btnRow2Y = 846.f + dy;
+    if (btnMovieCreate) {
+        btnMovieCreate->setPosition(sf::Vector2f(cardX + 20.f, btnRow1Y));
+        btnMovieCreate->setSize(sf::Vector2f(btnW, 40.f));
+    }
+    if (btnMovieUpdate) {
+        btnMovieUpdate->setPosition(sf::Vector2f(cardX + 20.f + btnW + 12.f, btnRow1Y));
+        btnMovieUpdate->setSize(sf::Vector2f(btnW, 40.f));
+    }
+    if (btnMovieDelete) {
+        btnMovieDelete->setPosition(sf::Vector2f(cardX + 20.f, btnRow2Y));
+        btnMovieDelete->setSize(sf::Vector2f(btnW, 40.f));
+    }
+    if (btnMovieClear) {
+        btnMovieClear->setPosition(sf::Vector2f(cardX + 20.f + btnW + 12.f, btnRow2Y));
+        btnMovieClear->setSize(sf::Vector2f(btnW, 40.f));
+    }
+    if (btnMovieAddClose) {
+        btnMovieAddClose->setPosition(sf::Vector2f(cardX + 20.f + btnW + 12.f, btnRow1Y));
+        btnMovieAddClose->setSize(sf::Vector2f(btnW, 40.f));
+    }
+}
+
+void CinemaUIApp::enterMovieAddMode() {
+    if (!movieAddMode) {
+        moviePrevSelectedIdx = selectedMovieRowIdx;
+    }
+    movieAddMode = true;
+    selectedMovieRowIdx = -1;
+    showMovieSpotlight = false;
+    spotlightMovieIdx = -1;
+
+    std::string nextId = generateNextMovieId();
+    if (inputMovieId) {
+        inputMovieId->setText(nextId);
+        inputMovieId->setEnabled(false);
+        inputMovieId->setFocused(false);
+    }
+    if (inputMovieTitle) {
+        inputMovieTitle->setText("");
+        inputMovieTitle->setFocused(true);
+    }
+    if (inputMovieDuration) inputMovieDuration->setText("");
+    if (inputMovieReleaseDate) inputMovieReleaseDate->setText("");
+    if (inputMovieEndDate) inputMovieEndDate->setText("");
+    if (inputMovieAgeRating) inputMovieAgeRating->setText("");
+    syncMovieFormAgeDropdown("");
+    refreshAgeRatingDropdowns();
+    syncMovieFormAgeDropdown("");
+    if (inputMovieGenre) inputMovieGenre->setText("");
+    if (inputMoviePoster) inputMoviePoster->setText("");
+    if (inputMovieDesc) inputMovieDesc->setText("");
+
+    float rightColX = sidebarWidth + 968.f;
+    float rightColW = 486.f;
+    syncMovieFormPositions(rightColX, 162.f, rightColW);
+}
+
+void CinemaUIApp::exitMovieAddMode() {
+    movieAddMode = false;
+    float rightColX = sidebarWidth + 968.f;
+    float rightColW = 486.f;
+    syncMovieFormPositions(rightColX, 162.f, rightColW);
+
+    if (moviePrevSelectedIdx >= 0 && moviePrevSelectedIdx < static_cast<int>(movieList.size())) {
+        int idx = moviePrevSelectedIdx;
+        selectedMovieRowIdx = idx;
+        if (inputMovieId) {
+            inputMovieId->setEnabled(true);
+            inputMovieId->setText(movieList[idx].getMaPhim());
+        }
+        if (inputMovieTitle) inputMovieTitle->setText(movieList[idx].getTenPhim());
+        if (inputMovieDuration) inputMovieDuration->setText(std::to_string(movieList[idx].getThoiLuong()));
+        if (inputMovieReleaseDate) inputMovieReleaseDate->setText(movieList[idx].getNgayKhoiChieu());
+        if (inputMovieEndDate) inputMovieEndDate->setText(movieList[idx].getNgayKetThuc());
+        int ageVal = movieList[idx].getNhanDoTuoi();
+        std::string codeVal = (ageVal <= 0) ? "P" : ("T" + std::to_string(ageVal));
+        if (inputMovieAgeRating) inputMovieAgeRating->setText(codeVal);
+        syncMovieFormAgeDropdown(codeVal);
+        if (inputMovieGenre) inputMovieGenre->setText(db.layTheLoaiCuaPhim(movieList[idx].getMaPhim()));
+        std::string pPath = movieList[idx].getPoster();
+        if (pPath.empty() || pPath == "assets/posters/poster_default.jpg") {
+            pPath = "assets/posters/" + movieList[idx].getMaPhim() + ".jpg";
+        }
+        if (inputMoviePoster) inputMoviePoster->setText(pPath);
+        if (inputMovieDesc) inputMovieDesc->setText(movieList[idx].getMoTa());
+    } else if (selectedMovieRowIdx < 0 && inputMovieId) {
+        inputMovieId->setText(generateNextMovieId());
+        inputMovieId->setEnabled(false);
+    }
+    moviePrevSelectedIdx = -1;
+}
+
 void CinemaUIApp::reloadMoviePosterTextures() {
     moviePosterTextures.clear();
     for (const auto& m : movieList) {
@@ -88,10 +298,10 @@ void CinemaUIApp::setupMoviesView() {
     float rightColX = sidebarWidth + 968.f;
     float rightColW = 486.f;
 
-    // Sub-tab buttons matching reference image
+    // Sub-tab buttons (y = 108.f, right below unified header)
     btnSubTabMovies = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "",
-        sf::Vector2f(leftColX, 180.f),
+        sf::Vector2f(leftColX, 108.f),
         sf::Vector2f(205.f, 40.f),
         ButtonStyle::Ghost,
         8.f
@@ -112,7 +322,7 @@ void CinemaUIApp::setupMoviesView() {
 
     btnSubTabGenres = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "",
-        sf::Vector2f(leftColX + 215.f, 180.f),
+        sf::Vector2f(leftColX + 215.f, 108.f),
         sf::Vector2f(205.f, 40.f),
         ButtonStyle::Ghost,
         8.f
@@ -127,13 +337,14 @@ void CinemaUIApp::setupMoviesView() {
     );
     btnSubTabGenres->setOnClick([this]() {
         movieSubTab = 1;
+        movieAddMode = false;
         showMovieSpotlight = false;
         spotlightMovieIdx = -1;
     });
 
-    // Quick search input inside Left Card (cardY = 232.f)
+    // Quick search input inside Left Card (cardY = 162.f)
     movieSearchInput = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(leftColX + 108.f, 248.f),
+        sf::Vector2f(leftColX + 108.f, 178.f),
         sf::Vector2f(305.f, 36.f),
         "Tìm theo Mã, Tên, Thể loại...",
         Theme::SizeBody
@@ -151,7 +362,7 @@ void CinemaUIApp::setupMoviesView() {
 
     // Age Rating Filter Dropdown (Scrollable Dropdown)
     movieAgeFilterDropdown = std::unique_ptr<DropdownBox>(new DropdownBox(
-        sf::Vector2f(leftColX + 416.f, 248.f),
+        sf::Vector2f(leftColX + 416.f, 178.f),
         sf::Vector2f(248.f, 36.f),
         {"Tất cả độ tuổi"},
         0
@@ -178,7 +389,7 @@ void CinemaUIApp::setupMoviesView() {
     // "+ Thêm mới phim" top-right button inside Left Card filter bar
     btnQuickAddMovie = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "+ Thêm mới phim",
-        sf::Vector2f(leftColX + 680.f, 248.f),
+        sf::Vector2f(leftColX + 680.f, 178.f),
         sf::Vector2f(230.f, 36.f),
         ButtonStyle::Primary,
         8.f
@@ -191,27 +402,7 @@ void CinemaUIApp::setupMoviesView() {
         sf::Color(203, 213, 225)
     );
     btnQuickAddMovie->setOnClick([this]() {
-        selectedMovieRowIdx = -1;
-        showMovieSpotlight = false;
-        spotlightMovieIdx = -1;
-        if (inputMovieId) {
-            inputMovieId->setText("");
-            inputMovieId->setFocused(true);
-        }
-        if (inputMovieTitle) inputMovieTitle->setText("");
-        if (inputMovieDuration) inputMovieDuration->setText("");
-        if (inputMovieReleaseDate) inputMovieReleaseDate->setText("");
-        if (inputMovieEndDate) inputMovieEndDate->setText("");
-        if (inputMovieAgeRating) inputMovieAgeRating->setText("");
-        syncMovieFormAgeDropdown("");
-        refreshAgeRatingDropdowns();
-        syncMovieFormAgeDropdown("");
-        if (inputMovieGenre) inputMovieGenre->setText("");
-        if (inputMoviePoster) inputMoviePoster->setText("");
-        if (inputMovieDesc) inputMovieDesc->setText("");
-        if (confirmPopup) {
-            confirmPopup->show("Chế độ thêm mới", "Đã dọn sạch biểu mẫu để thêm phim mới. Vui lòng nhập thông tin phim rồi nhấn '+ Thêm mới' để lưu!", ButtonStyle::Primary, "Nhập thông tin", "Đóng");
-        }
+        enterMovieAddMode();
     });
 
     // Movie Form Inputs (Right Card: rightColX, cardY = 232.f)
@@ -422,36 +613,18 @@ void CinemaUIApp::setupMoviesView() {
     btnMovieCreate->setOnClick([this]() {
         // If user was viewing/editing an existing movie, clicking "+ Thêm mới" switches to Add New mode cleanly:
         if (selectedMovieRowIdx >= 0) {
-            selectedMovieRowIdx = -1;
-            showMovieSpotlight = false;
-            spotlightMovieIdx = -1;
-            if (inputMovieId) {
-                inputMovieId->setText("");
-                inputMovieId->setFocused(true);
-            }
-            if (inputMovieTitle) inputMovieTitle->setText("");
-            if (inputMovieDuration) inputMovieDuration->setText("");
-            if (inputMovieReleaseDate) inputMovieReleaseDate->setText("");
-            if (inputMovieEndDate) inputMovieEndDate->setText("");
-            if (inputMovieAgeRating) inputMovieAgeRating->setText("");
-            syncMovieFormAgeDropdown("");
-            refreshAgeRatingDropdowns();
-            if (inputMovieGenre) inputMovieGenre->setText("");
-            if (inputMoviePoster) inputMoviePoster->setText("");
-            if (inputMovieDesc) inputMovieDesc->setText("");
-            if (confirmPopup) {
-                confirmPopup->show("Chế độ thêm mới", "Đã chuyển sang chế độ thêm phim mới.\nVui lòng nhập thông tin phim rồi nhấn lại '+ Thêm mới' để lưu vào hệ thống!", ButtonStyle::Primary, "Nhập thông tin", "Đóng");
-            }
+            enterMovieAddMode();
             return;
         }
 
         std::string id = inputMovieId ? inputMovieId->getText() : "";
         size_t idStart = id.find_first_not_of(" \t\r\n");
         if (idStart == std::string::npos) {
-            confirmPopup->show("Lỗi", "Vui lòng nhập mã phim trước khi thêm mới!", ButtonStyle::Danger, "Đóng", "Hủy");
-            return;
+            id = generateNextMovieId();
+            if (inputMovieId) inputMovieId->setText(id);
+        } else {
+            id = id.substr(idStart, id.find_last_not_of(" \t\r\n") - idStart + 1);
         }
-        id = id.substr(idStart, id.find_last_not_of(" \t\r\n") - idStart + 1);
 
         std::string title = inputMovieTitle ? inputMovieTitle->getText() : "";
         if (title.find_first_not_of(" \t\r\n") == std::string::npos) {
@@ -565,12 +738,18 @@ void CinemaUIApp::setupMoviesView() {
         db.docDanhSachPhim(movieList);
         reloadMoviePosterTextures();
         ActivityLog::ghiNhan(currentUserId, currentUserRole, "THEM_PHIM", "Thêm phim mới: " + title + " (" + id + ")");
-        confirmPopup->show("Thành công", "Đã thêm phim mới!", ButtonStyle::Primary, "Đóng", "Quay lại");
+        confirmPopup->show("Thành công", "Đã thêm phim mới (" + id + ")!", ButtonStyle::Primary, "Đóng", "");
 
         selectedMovieRowIdx = -1;
         showMovieSpotlight = false;
         spotlightMovieIdx = -1;
-        inputMovieId->setText("");
+        if (movieAddMode) {
+            exitMovieAddMode();
+        }
+        if (inputMovieId) {
+            inputMovieId->setText(generateNextMovieId());
+            inputMovieId->setEnabled(false);
+        }
         inputMovieTitle->setText("");
         inputMovieDuration->setText("");
         inputMovieReleaseDate->setText("");
@@ -814,7 +993,10 @@ void CinemaUIApp::setupMoviesView() {
         selectedMovieRowIdx = -1;
         showMovieSpotlight = false;
         spotlightMovieIdx = -1;
-        inputMovieId->setText("");
+        if (inputMovieId) {
+            inputMovieId->setText(generateNextMovieId());
+            inputMovieId->setEnabled(false);
+        }
         inputMovieTitle->setText("");
         inputMovieDuration->setText("");
         inputMovieReleaseDate->setText("");
@@ -828,11 +1010,32 @@ void CinemaUIApp::setupMoviesView() {
         inputMovieDesc->setText("");
     });
 
-    // Initialize movie form in clean "+ Thêm mới" state
+    btnMovieAddClose = std::unique_ptr<RoundRectButton>(new RoundRectButton(
+        "Đóng",
+        sf::Vector2f(rightColX + 20.f + btnW + 12.f, btnRow1Y),
+        sf::Vector2f(btnW, 40.f),
+        ButtonStyle::Secondary,
+        8.f
+    ));
+    btnMovieAddClose->setFontSize(Theme::scaleFont(14));
+    btnMovieAddClose->setCustomColors(sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(203, 213, 225), sf::Color(226, 232, 240));
+    btnMovieAddClose->setOutline(1.f, sf::Color(203, 213, 225));
+    btnMovieAddClose->setTextColor(sf::Color(51, 65, 85));
+    btnMovieAddClose->setOnClick([this]() {
+        exitMovieAddMode();
+    });
+
+    // Initialize movie form in clean "+ Thêm mới" state (auto-generated read-only ID)
+    movieAddMode = false;
+    moviePrevSelectedIdx = -1;
     selectedMovieRowIdx = -1;
     showMovieSpotlight = false;
     spotlightMovieIdx = -1;
-    if (inputMovieId) inputMovieId->setText("");
+    syncMovieFormPositions(rightColX, 162.f, rightColW);
+    if (inputMovieId) {
+        inputMovieId->setText(generateNextMovieId());
+        inputMovieId->setEnabled(false);
+    }
     if (inputMovieTitle) inputMovieTitle->setText("");
     if (inputMovieDuration) inputMovieDuration->setText("");
     if (inputMovieReleaseDate) inputMovieReleaseDate->setText("");
@@ -857,7 +1060,7 @@ void CinemaUIApp::setupMoviesView() {
     genreColorMap["TL09"] = 8; // Crimson
 
     genreSearchInput = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(rightColX - 40.f, 180.f),
+        sf::Vector2f(rightColX - 40.f, 108.f),
         sf::Vector2f(310.f, 40.f),
         "Tìm tên hoặc mã thể loại...",
         Theme::scaleFont(13)
@@ -869,7 +1072,7 @@ void CinemaUIApp::setupMoviesView() {
 
     btnExportGenres = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "    Xuất danh sách",
-        sf::Vector2f(rightColX + 282.f, 180.f),
+        sf::Vector2f(rightColX + 282.f, 108.f),
         sf::Vector2f(170.f, 40.f),
         ButtonStyle::Ghost,
         10.f
@@ -893,7 +1096,7 @@ void CinemaUIApp::setupMoviesView() {
 
     btnQuickAddGenre = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "+ Thêm thể loại",
-        sf::Vector2f(leftColX + leftColW - 380.f, 247.f),
+        sf::Vector2f(leftColX + leftColW - 380.f, 177.f),
         sf::Vector2f(135.f, 28.f),
         ButtonStyle::Success,
         6.f
@@ -931,7 +1134,7 @@ void CinemaUIApp::setupMoviesView() {
     float gHalfBtnW = (gInputW - 14.f) / 2.f;
 
     inputGenreId = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(gInputX, 352.f),
+        sf::Vector2f(gInputX, 282.f),
         sf::Vector2f(gInputW, gInputH),
         "TL01",
         Theme::scaleFont(14)
@@ -941,7 +1144,7 @@ void CinemaUIApp::setupMoviesView() {
     inputGenreId->setCornerRadius(10.f);
 
     inputGenreName = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(gInputX, 442.f),
+        sf::Vector2f(gInputX, 372.f),
         sf::Vector2f(gInputW, gInputH),
         "Nhập tên thể loại...",
         Theme::scaleFont(14)
@@ -958,7 +1161,7 @@ void CinemaUIApp::setupMoviesView() {
 
     btnGenreCreate = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "  + Thêm thể loại",
-        sf::Vector2f(gInputX, 616.f),
+        sf::Vector2f(gInputX, 546.f),
         sf::Vector2f(gHalfBtnW, 44.f),
         ButtonStyle::Success,
         10.f
@@ -1029,7 +1232,7 @@ void CinemaUIApp::setupMoviesView() {
 
     btnGenreDelete = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "   Xóa thể loại",
-        sf::Vector2f(gInputX + gHalfBtnW + 14.f, 616.f),
+        sf::Vector2f(gInputX + gHalfBtnW + 14.f, 546.f),
         sf::Vector2f(gHalfBtnW, 44.f),
         ButtonStyle::Danger,
         10.f
@@ -1064,7 +1267,7 @@ void CinemaUIApp::setupMoviesView() {
 
     btnGenreUpdate = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "   Lưu thay đổi",
-        sf::Vector2f(gInputX, 672.f),
+        sf::Vector2f(gInputX, 602.f),
         sf::Vector2f(gInputW, 44.f),
         ButtonStyle::Primary,
         10.f
@@ -1110,7 +1313,7 @@ void CinemaUIApp::setupMoviesView() {
 
     btnGenreClear = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "   Làm mới biểu mẫu",
-        sf::Vector2f(gInputX, 728.f),
+        sf::Vector2f(gInputX, 658.f),
         sf::Vector2f(gInputW, 40.f),
         ButtonStyle::Ghost,
         10.f
@@ -1162,62 +1365,42 @@ void CinemaUIApp::renderMoviesView() {
     mBg.setFillColor(sf::Color(248, 250, 252));
     window.draw(mBg);
 
-    // 2. Main Page Heading (Breadcrumb removed as requested)
+    // 2. Clean Unified Header Card (synchronized with Shift Report header: white card, radius 12, clean single title)
     float leftColX = sidebarWidth + 24.f;
     float leftColW = 928.f;
     float rightColX = sidebarWidth + 968.f;
     float rightColW = 486.f;
+    float totalHeaderW = (rightColX + rightColW) - leftColX;
+
+    int todayKey = 0;
+    DateFormat::todayDateKey(todayKey);
+
+    float hdrY = 16.f;
+    float hdrH = 76.f;
+    RoundedRectRenderer::render(
+        window,
+        sf::Vector2f(leftColX, hdrY),
+        sf::Vector2f(totalHeaderW, hdrH),
+        12.f,
+        sf::Color::White,
+        1.f,
+        sf::Color(226, 232, 240)
+    );
 
     sf::Text hTitle;
     hTitle.setFont(Theme::FontPrimary);
-    hTitle.setCharacterSize(Theme::scaleFont(24));
+    hTitle.setCharacterSize(Theme::scaleFont(22));
     hTitle.setStyle(sf::Text::Bold);
     hTitle.setFillColor(sf::Color(15, 23, 42));
-    hTitle.setString(toSfString("QUẢN LÝ PHIM & THỂ LOẠI"));
-    hTitle.setPosition(leftColX, 74.f);
+    hTitle.setString(toSfString("Quản lý Phim & Thể loại"));
+    sf::FloatRect htB = hTitle.getLocalBounds();
+    hTitle.setPosition(leftColX + 22.f, std::round(hdrY + (hdrH - htB.height) * 0.5f - htB.top));
     window.draw(hTitle);
 
-    // 4. Four Status Summary Pills
-    int todayKey = 0;
-    DateFormat::todayDateKey(todayKey);
-    int nowShowingCount = 0;
-    int comingSoonCount = 0;
-    for (const auto& m : movieList) {
-        int rKey = DateFormat::dateKey(DateFormat::normalizeDate(m.getNgayKhoiChieu()));
-        if (todayKey > 0 && rKey > todayKey) comingSoonCount++;
-        else nowShowingCount++;
-    }
-
-    auto drawStatPill = [&](float px, float py, float pw, const std::string& label, sf::Color bgCol, sf::Color borderCol, sf::Color txtCol, sf::Color dotCol, bool hasDot) {
-        RoundedRectRenderer::render(window, sf::Vector2f(px, py), sf::Vector2f(pw, 30.f), 8.f, bgCol, 1.f, borderCol);
-        float textOffsetX = px + 12.f;
-        if (hasDot) {
-            sf::CircleShape d(4.f);
-            d.setFillColor(dotCol);
-            d.setPosition(px + 12.f, py + 11.f);
-            window.draw(d);
-            textOffsetX = px + 24.f;
-        }
-        sf::Text pt;
-        pt.setFont(Theme::FontPrimary);
-        pt.setCharacterSize(Theme::scaleFont(13));
-        pt.setStyle(sf::Text::Bold);
-        pt.setFillColor(txtCol);
-        pt.setString(toSfString(label));
-        pt.setPosition(textOffsetX, py + 6.f);
-        window.draw(pt);
-    };
-
-    float pillY = 134.f;
-    drawStatPill(leftColX, pillY, 135.f, "Tổng số: " + std::to_string(movieList.size()) + " phim", sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(15, 23, 42), sf::Color(3, 105, 161), true);
-    drawStatPill(leftColX + 145.f, pillY, 130.f, "Đang chiếu: " + std::to_string(nowShowingCount), sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(15, 23, 42), sf::Color(3, 105, 161), true);
-    drawStatPill(leftColX + 285.f, pillY, 125.f, "Sắp chiếu: " + std::to_string(comingSoonCount), sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(15, 23, 42), sf::Color(71, 85, 105), true);
-    drawStatPill(leftColX + 420.f, pillY, 145.f, "CMS: Trực tuyến", sf::Color(220, 252, 231), sf::Color(187, 247, 208), sf::Color(21, 128, 61), sf::Color(22, 163, 74), true);
-
-    // 5. Sub-tabs Bar (y = 180.f, height = 40.f, matching reference image)
+    // 5. Sub-tabs Bar (y = 108.f, height = 40.f, directly below header with clean spacing)
     float tabW = 205.f;
     float tabH = 40.f;
-    float tabY = 180.f;
+    float tabY = 108.f;
     float tab1X = leftColX;
     float tab2X = leftColX + 215.f;
 
@@ -1341,26 +1524,26 @@ void CinemaUIApp::renderMoviesView() {
         if (genreSearchInput) genreSearchInput->draw(window);
         // Magnifying glass icon inside genreSearchInput
         sf::CircleShape gLens(5.5f);
-        gLens.setPosition(rightColX - 24.f, 193.f);
+        gLens.setPosition(rightColX - 24.f, 121.f);
         gLens.setFillColor(sf::Color::Transparent);
         gLens.setOutlineThickness(1.6f);
         gLens.setOutlineColor(sf::Color(148, 163, 184));
         window.draw(gLens);
         sf::RectangleShape gHandle(sf::Vector2f(5.f, 1.6f));
-        gHandle.setPosition(rightColX - 15.f, 203.f);
+        gHandle.setPosition(rightColX - 15.f, 131.f);
         gHandle.setRotation(45.f);
         gHandle.setFillColor(sf::Color(148, 163, 184));
         window.draw(gHandle);
 
         if (btnExportGenres) btnExportGenres->draw(window);
         // Green spreadsheet/file icon inside btnExportGenres
-        RoundedRectRenderer::render(window, sf::Vector2f(rightColX + 298.f, 192.f), sf::Vector2f(13.f, 16.f), 2.f, sf::Color(220, 252, 231), 1.2f, sf::Color(22, 163, 74));
+        RoundedRectRenderer::render(window, sf::Vector2f(rightColX + 298.f, 120.f), sf::Vector2f(13.f, 16.f), 2.f, sf::Color(220, 252, 231), 1.2f, sf::Color(22, 163, 74));
         sf::RectangleShape expLine1(sf::Vector2f(7.f, 1.5f));
-        expLine1.setPosition(rightColX + 301.f, 197.f);
+        expLine1.setPosition(rightColX + 301.f, 125.f);
         expLine1.setFillColor(sf::Color(22, 163, 74));
         window.draw(expLine1);
         sf::RectangleShape expLine2(sf::Vector2f(7.f, 1.5f));
-        expLine2.setPosition(rightColX + 301.f, 201.f);
+        expLine2.setPosition(rightColX + 301.f, 129.f);
         expLine2.setFillColor(sf::Color(22, 163, 74));
         window.draw(expLine2);
     }
@@ -1437,9 +1620,10 @@ void CinemaUIApp::renderMoviesView() {
         }
     };
 
-    // 6. LEFT CARD: White Table Card (cardY = 232.f, cardH = 716.f)
-    float cardY = 232.f;
-    float cardH = 716.f;
+    // 6. LEFT CARD: White Table Card (cardY = 162.f, cardH = 786.f)
+    float cardY = 162.f;
+    float cardH = 786.f;
+    float dyCard = cardY - 232.f;
     RoundedRectRenderer::render(
         window,
         sf::Vector2f(leftColX, cardY),
@@ -1468,10 +1652,10 @@ void CinemaUIApp::renderMoviesView() {
         magGlass.setFillColor(sf::Color::Transparent);
         magGlass.setOutlineThickness(1.6f);
         magGlass.setOutlineColor(sf::Color(100, 116, 139));
-        magGlass.setPosition(leftColX + 121.f, 259.f);
+        magGlass.setPosition(leftColX + 121.f, 189.f);
         window.draw(magGlass);
         sf::RectangleShape magHandle(sf::Vector2f(5.f, 1.6f));
-        magHandle.setPosition(leftColX + 130.f, 269.f);
+        magHandle.setPosition(leftColX + 130.f, 199.f);
         magHandle.setRotation(45.f);
         magHandle.setFillColor(sf::Color(100, 116, 139));
         window.draw(magHandle);
@@ -1681,20 +1865,6 @@ void CinemaUIApp::renderMoviesView() {
             float nameY = std::round(posterCenterY - (nameB.top + nameB.height * 0.5f));
             cName.setPosition(textLeftX, nameY);
             window.draw(cName);
-
-            float afterNameY = nameY + nameB.top + nameB.height + 5.f;
-            bool hasSpotlightHint = (showMovieSpotlight && static_cast<int>(i) == spotlightMovieIdx);
-
-            if (hasSpotlightHint) {
-                sf::Text cHint;
-                cHint.setFont(Theme::FontPrimary);
-                cHint.setCharacterSize(Theme::scaleFont(11));
-                cHint.setStyle(sf::Text::Bold);
-                cHint.setFillColor(sf::Color(2, 132, 199));
-                cHint.setString(wrapSfTextString(Theme::FontPrimary, toSfString("▲ Đang xem Spotlight (Bấm để đóng)"), Theme::scaleFont(11), maxMovieTitleW, 2));
-                cHint.setPosition(textLeftX, std::min(afterNameY, ry + rowH - 20.f));
-                window.draw(cHint);
-            }
 
             // 3. Thể Loại
             float maxGenreColW = colX[3] - colX[2] - 8.f;
@@ -2320,13 +2490,13 @@ void CinemaUIApp::renderMoviesView() {
     );
 
     if (movieSubTab == 0) {
-        // Title "Thông tin Phim" + Status Badge "● Đang sửa: P01"
+        // Title "Thông tin Phim" (or "Thêm phim mới" in Add mode) + Status Badge
         sf::Text formTitle;
         formTitle.setFont(Theme::FontPrimary);
         formTitle.setCharacterSize(Theme::scaleFont(18));
         formTitle.setStyle(sf::Text::Bold);
         formTitle.setFillColor(sf::Color(15, 23, 42));
-        formTitle.setString(toSfString("Thông tin Phim"));
+        formTitle.setString(toSfString(movieAddMode ? "Thêm phim mới" : "Thông tin Phim"));
         formTitle.setPosition(rightColX + 20.f, cardY + 18.f);
         window.draw(formTitle);
 
@@ -2335,7 +2505,12 @@ void CinemaUIApp::renderMoviesView() {
         sf::Color dotColor(3, 105, 161);
         sf::Color badgeTextColor(3, 105, 161);
 
-        if (selectedMovieRowIdx >= 0 && selectedMovieRowIdx < static_cast<int>(movieList.size())) {
+        if (movieAddMode) {
+            curIdBadge = "Tạo phim mới";
+            badgeBg = sf::Color(220, 252, 231);
+            dotColor = sf::Color(22, 163, 74);
+            badgeTextColor = sf::Color(21, 128, 61);
+        } else if (selectedMovieRowIdx >= 0 && selectedMovieRowIdx < static_cast<int>(movieList.size())) {
             curIdBadge = "Đang sửa: " + movieList[selectedMovieRowIdx].getMaPhim();
         } else if (movieSearchInput && !movieSearchInput->getText().empty()) {
             curIdBadge = "Không có kết quả";
@@ -2361,16 +2536,16 @@ void CinemaUIApp::renderMoviesView() {
         editBadgeTxt.setPosition(rightColX + rightColW - 126.f, cardY + 21.f);
         window.draw(editBadgeTxt);
 
-        // Labels (Bold 13px Segoe UI, vertically centered with inputs)
+        // Labels (Bold 13px Segoe UI, vertically centered with inputs — cleaned '*' from Mã Phim and Tên Phim)
         std::vector<std::pair<std::string, float>> formLabels = {
-            {"Mã Phim: *", 286.f + 17.5f},
-            {"Tên Phim: *", 331.f + 17.5f},
-            {"Thời lượng:", 376.f + 17.5f},
-            {"Thời gian chiếu:", 421.f + 17.5f},
-            {"Nhãn tuổi:", 466.f + 17.5f},
-            {"Thể loại:", 511.f + 17.5f},
-            {"Poster Phim:", 566.f + 17.5f},
-            {"Mô tả:", 626.f + 10.f}
+            {"Mã Phim:", 286.f + dyCard + 17.5f},
+            {"Tên Phim:", 331.f + dyCard + 17.5f},
+            {"Thời lượng:", 376.f + dyCard + 17.5f},
+            {"Thời gian chiếu:", 421.f + dyCard + 17.5f},
+            {"Nhãn tuổi:", 466.f + dyCard + 17.5f},
+            {"Thể loại:", 511.f + dyCard + 17.5f},
+            {"Poster Phim:", 566.f + dyCard + 17.5f},
+            {"Mô tả:", 626.f + dyCard + 10.f}
         };
 
         for (const auto& fl : formLabels) {
@@ -2396,10 +2571,10 @@ void CinemaUIApp::renderMoviesView() {
         if (btnSelectGenre) btnSelectGenre->draw(window);
         if (inputMoviePoster) {
             inputMoviePoster->draw(window);
-            RoundedRectRenderer::render(window, sf::Vector2f(inputX + 68.f, 576.f), sf::Vector2f(16.f, 14.f), 2.5f, sf::Color::White, 1.3f, sf::Color(2, 132, 199));
+            RoundedRectRenderer::render(window, sf::Vector2f(inputX + 68.f, 576.f + dyCard), sf::Vector2f(16.f, 14.f), 2.5f, sf::Color::White, 1.3f, sf::Color(2, 132, 199));
             sf::CircleShape miniSun(1.6f);
             miniSun.setFillColor(sf::Color(2, 132, 199));
-            miniSun.setPosition(inputX + 71.f, 579.f);
+            miniSun.setPosition(inputX + 71.f, 579.f + dyCard);
             window.draw(miniSun);
         }
         if (inputMovieDesc) inputMovieDesc->draw(window);
@@ -2411,10 +2586,10 @@ void CinemaUIApp::renderMoviesView() {
         unitTxt.setStyle(sf::Text::Bold);
         unitTxt.setFillColor(sf::Color(100, 116, 139));
         unitTxt.setString(toSfString("phút"));
-        unitTxt.setPosition(rightColX + rightColW - 60.f, 384.f);
+        unitTxt.setPosition(rightColX + rightColW - 60.f, 384.f + dyCard);
         window.draw(unitTxt);
 
-        // Dropdown Age Rating Selector on y = 466.f
+        // Dropdown Age Rating Selector
         if (movieFormAgeDropdown) {
             movieFormAgeDropdown->draw(window);
         }
@@ -2422,13 +2597,18 @@ void CinemaUIApp::renderMoviesView() {
         // Dedicated Poster Preview Box (48x64)
         std::string previewCode = inputMovieId ? inputMovieId->getText() : "";
         std::string previewPath = inputMoviePoster ? inputMoviePoster->getText() : "";
-        drawPosterBox(previewCode, previewPath, inputX, 554.f, 48.f, 64.f);
+        drawPosterBox(previewCode, previewPath, inputX, 554.f + dyCard, 48.f, 64.f);
 
-        // 4 Action Buttons
-        if (btnMovieCreate) btnMovieCreate->draw(window);
-        if (btnMovieUpdate) btnMovieUpdate->draw(window);
-        if (btnMovieDelete) btnMovieDelete->draw(window);
-        if (btnMovieClear) btnMovieClear->draw(window);
+        // Action Buttons: in Add mode show ONLY "+ Thêm mới" and "Đóng"; in View/Edit mode show all 4 buttons
+        if (movieAddMode) {
+            if (btnMovieCreate) btnMovieCreate->draw(window);
+            if (btnMovieAddClose) btnMovieAddClose->draw(window);
+        } else {
+            if (btnMovieCreate) btnMovieCreate->draw(window);
+            if (btnMovieUpdate) btnMovieUpdate->draw(window);
+            if (btnMovieDelete) btnMovieDelete->draw(window);
+            if (btnMovieClear) btnMovieClear->draw(window);
+        }
     } else {
         // Genre Form (Right Card: Matching Reference UI 100%)
         // 1. Header Icon Badge + Title & Subtitle + Mode Pill Badge
@@ -2498,7 +2678,7 @@ void CinemaUIApp::renderMoviesView() {
         l1.setStyle(sf::Text::Bold);
         l1.setFillColor(sf::Color(51, 65, 85));
         l1.setString(toSfString("MÃ THỂ LOẠI"));
-        l1.setPosition(rightColX + 24.f, 326.f);
+        l1.setPosition(rightColX + 24.f, 256.f);
         window.draw(l1);
 
         sf::Text star1;
@@ -2507,13 +2687,13 @@ void CinemaUIApp::renderMoviesView() {
         star1.setStyle(sf::Text::Bold);
         star1.setFillColor(sf::Color(239, 68, 68));
         star1.setString("*");
-        star1.setPosition(rightColX + 24.f + l1.getLocalBounds().width + 6.f, 325.f);
+        star1.setPosition(rightColX + 24.f + l1.getLocalBounds().width + 6.f, 255.f);
         window.draw(star1);
 
         // Lock icon + "Tự động khóa"
-        RoundedRectRenderer::render(window, sf::Vector2f(rightColX + rightColW - 112.f, 331.f), sf::Vector2f(9.f, 8.f), 2.f, sf::Color(148, 163, 184));
+        RoundedRectRenderer::render(window, sf::Vector2f(rightColX + rightColW - 112.f, 261.f), sf::Vector2f(9.f, 8.f), 2.f, sf::Color(148, 163, 184));
         sf::CircleShape lockArch(2.5f);
-        lockArch.setPosition(rightColX + rightColW - 110.f, 327.f);
+        lockArch.setPosition(rightColX + rightColW - 110.f, 257.f);
         lockArch.setFillColor(sf::Color::Transparent);
         lockArch.setOutlineThickness(1.3f);
         lockArch.setOutlineColor(sf::Color(148, 163, 184));
@@ -2524,7 +2704,7 @@ void CinemaUIApp::renderMoviesView() {
         lockTxt.setCharacterSize(Theme::scaleFont(11));
         lockTxt.setFillColor(sf::Color(148, 163, 184));
         lockTxt.setString(toSfString("Tự động khóa"));
-        lockTxt.setPosition(rightColX + rightColW - 98.f, 326.f);
+        lockTxt.setPosition(rightColX + rightColW - 98.f, 256.f);
         window.draw(lockTxt);
 
         if (inputGenreId) inputGenreId->draw(window);
@@ -2532,7 +2712,7 @@ void CinemaUIApp::renderMoviesView() {
         // Shield icon inside right edge of inputGenreId
         sf::ConvexShape idShield(6);
         float shX = rightColX + rightColW - 46.f;
-        float shY = 367.f;
+        float shY = 297.f;
         idShield.setPoint(0, sf::Vector2f(shX + 6.f, shY));
         idShield.setPoint(1, sf::Vector2f(shX + 12.f, shY + 2.f));
         idShield.setPoint(2, sf::Vector2f(shX + 11.f, shY + 9.f));
@@ -2549,7 +2729,7 @@ void CinemaUIApp::renderMoviesView() {
         l2.setStyle(sf::Text::Bold);
         l2.setFillColor(sf::Color(51, 65, 85));
         l2.setString(toSfString("TÊN THỂ LOẠI"));
-        l2.setPosition(rightColX + 24.f, 416.f);
+        l2.setPosition(rightColX + 24.f, 346.f);
         window.draw(l2);
 
         sf::Text star2;
@@ -2558,21 +2738,21 @@ void CinemaUIApp::renderMoviesView() {
         star2.setStyle(sf::Text::Bold);
         star2.setFillColor(sf::Color(239, 68, 68));
         star2.setString("*");
-        star2.setPosition(rightColX + 24.f + l2.getLocalBounds().width + 6.f, 415.f);
+        star2.setPosition(rightColX + 24.f + l2.getLocalBounds().width + 6.f, 345.f);
         window.draw(star2);
 
         if (inputGenreName) inputGenreName->draw(window);
 
         // Keyboard icon inside right edge of inputGenreName
-        RoundedRectRenderer::render(window, sf::Vector2f(rightColX + rightColW - 50.f, 458.f), sf::Vector2f(16.f, 11.f), 2.f, sf::Color::Transparent, 1.2f, sf::Color(148, 163, 184));
+        RoundedRectRenderer::render(window, sf::Vector2f(rightColX + rightColW - 50.f, 388.f), sf::Vector2f(16.f, 11.f), 2.f, sf::Color::Transparent, 1.2f, sf::Color(148, 163, 184));
         for (int kx = 0; kx < 3; ++kx) {
             sf::RectangleShape kDot(sf::Vector2f(2.f, 2.f));
-            kDot.setPosition(rightColX + rightColW - 47.f + kx * 4.f, 461.f);
+            kDot.setPosition(rightColX + rightColW - 47.f + kx * 4.f, 391.f);
             kDot.setFillColor(sf::Color(148, 163, 184));
             window.draw(kDot);
         }
         sf::RectangleShape kSpace(sf::Vector2f(8.f, 1.5f));
-        kSpace.setPosition(rightColX + rightColW - 46.f, 465.f);
+        kSpace.setPosition(rightColX + rightColW - 46.f, 395.f);
         kSpace.setFillColor(sf::Color(148, 163, 184));
         window.draw(kSpace);
 
@@ -2583,7 +2763,7 @@ void CinemaUIApp::renderMoviesView() {
         l3.setStyle(sf::Text::Bold);
         l3.setFillColor(sf::Color(51, 65, 85));
         l3.setString(toSfString("MÀU SẮC BIỂU THỊ"));
-        l3.setPosition(rightColX + 24.f, 532.f);
+        l3.setPosition(rightColX + 24.f, 462.f);
         window.draw(l3);
 
         const sf::Color swatchColors[5] = {
@@ -2604,7 +2784,7 @@ void CinemaUIApp::renderMoviesView() {
         int activeSwatch = (selectedGenreColorIdx >= 0 && selectedGenreColorIdx < 5) ? selectedGenreColorIdx : 0;
         for (int c = 0; c < 5; ++c) {
             float cx = rightColX + 42.f + c * 40.f;
-            float cy = 574.f;
+            float cy = 504.f;
             if (c == activeSwatch) {
                 sf::CircleShape ring(16.5f);
                 ring.setPosition(cx - 16.5f, cy - 16.5f);
@@ -2624,7 +2804,7 @@ void CinemaUIApp::renderMoviesView() {
         swLabel.setCharacterSize(Theme::scaleFont(12));
         swLabel.setFillColor(sf::Color(100, 116, 139));
         swLabel.setString(toSfString(swatchNames[activeSwatch]));
-        swLabel.setPosition(rightColX + 234.f, 566.f);
+        swLabel.setPosition(rightColX + 234.f, 496.f);
         window.draw(swLabel);
 
         // 5. Action Buttons
@@ -2633,7 +2813,7 @@ void CinemaUIApp::renderMoviesView() {
             btnGenreDelete->draw(window);
             // Trash icon on btnGenreDelete
             float tx = rightColX + 24.f + (rightColW - 62.f) / 2.f + 14.f + 44.f;
-            float ty = 631.f;
+            float ty = 561.f;
             RoundedRectRenderer::render(window, sf::Vector2f(tx, ty + 3.f), sf::Vector2f(10.f, 11.f), 1.5f, sf::Color::Transparent, 1.3f, sf::Color::White);
             sf::RectangleShape tLid(sf::Vector2f(12.f, 1.5f));
             tLid.setPosition(tx - 1.f, ty + 1.f);
@@ -2644,7 +2824,7 @@ void CinemaUIApp::renderMoviesView() {
             btnGenreUpdate->draw(window);
             // Save floppy icon on btnGenreUpdate
             float sx = rightColX + 172.f;
-            float sy = 687.f;
+            float sy = 617.f;
             RoundedRectRenderer::render(window, sf::Vector2f(sx, sy), sf::Vector2f(13.f, 13.f), 2.f, sf::Color::Transparent, 1.4f, sf::Color::White);
             sf::RectangleShape sTop(sf::Vector2f(7.f, 4.f));
             sTop.setPosition(sx + 3.f, sy + 1.f);
@@ -2655,7 +2835,7 @@ void CinemaUIApp::renderMoviesView() {
             btnGenreClear->draw(window);
             // Refresh circle arrow icon on btnGenreClear
             sf::CircleShape refArc(5.5f);
-            refArc.setPosition(rightColX + 164.f, 742.f);
+            refArc.setPosition(rightColX + 164.f, 672.f);
             refArc.setFillColor(sf::Color::Transparent);
             refArc.setOutlineThickness(1.4f);
             refArc.setOutlineColor(sf::Color(71, 85, 105));

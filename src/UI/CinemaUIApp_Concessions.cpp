@@ -87,8 +87,8 @@ void CinemaUIApp::setupConcessionsView() {
 
     btnFnbTabAll = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "",
-        sf::Vector2f(leftColX, 26.f),
-        sf::Vector2f(215.f, 42.f),
+        sf::Vector2f(leftColX, 108.f),
+        sf::Vector2f(215.f, 40.f),
         ButtonStyle::Ghost,
         10.f
     ));
@@ -100,8 +100,8 @@ void CinemaUIApp::setupConcessionsView() {
 
     btnFnbTabCombo = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "",
-        sf::Vector2f(leftColX + 228.f, 26.f),
-        sf::Vector2f(245.f, 42.f),
+        sf::Vector2f(leftColX + 228.f, 108.f),
+        sf::Vector2f(245.f, 40.f),
         ButtonStyle::Ghost,
         10.f
     ));
@@ -112,43 +112,21 @@ void CinemaUIApp::setupConcessionsView() {
     });
 
     fnbSearchInput = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(rightColX - 165.f, 26.f),
-        sf::Vector2f(310.f, 42.f),
+        sf::Vector2f(rightColX + 2.f, 108.f),
+        sf::Vector2f(320.f, 40.f),
         "Tìm tên hoặc mã món...",
         Theme::scaleFont(14)
     ));
     fnbSearchInput->setTextInset(38.f);
     fnbSearchInput->setColors(sf::Color::White, sf::Color(226, 232, 240), sf::Color(2, 132, 199), sf::Color(15, 23, 42), sf::Color(148, 163, 184));
-    fnbSearchInput->setCornerRadius(21.f);
+    fnbSearchInput->setCornerRadius(20.f);
 
-    btnFnbExport = std::unique_ptr<RoundRectButton>(new RoundRectButton(
-        "   Xuất danh sách",
-        sf::Vector2f(rightColX + 158.f, 26.f),
-        sf::Vector2f(165.f, 42.f),
-        ButtonStyle::Ghost,
-        10.f
-    ));
-    btnFnbExport->setFontSize(Theme::scaleFont(14));
-    btnFnbExport->setCustomColors(sf::Color::White, sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(241, 245, 249));
-    btnFnbExport->setOutline(1.f, sf::Color(226, 232, 240));
-    btnFnbExport->setTextColor(sf::Color(30, 41, 59));
-    btnFnbExport->setOnClick([this]() {
-        std::ofstream out("DATA/danh_sach_fnb.csv", std::ios::out | std::ios::trunc);
-        if (out.is_open()) {
-            out << "MaSP,TenSanPham,PhanLoai,GiaBan,TrangThai\n";
-            for (const auto& item : fnbList) {
-                out << item.toCSV() << "\n";
-            }
-            out.close();
-        }
-        ActivityLog::ghiNhan(currentUserId, currentUserRole, "XUAT_FNB", "Xuat danh sach san pham F&B");
-        confirmPopup->show("Thành công", "Đã xuất danh sách F&B!", ButtonStyle::Primary, "Đóng", "Quay lại");
-    });
+    btnFnbExport.reset();
 
     btnFnbQuickAdd = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "+ Thêm món",
-        sf::Vector2f(rightColX + 335.f, 26.f),
-        sf::Vector2f(151.f, 42.f),
+        sf::Vector2f(rightColX + rightColW - 152.f, 108.f),
+        sf::Vector2f(152.f, 40.f),
         ButtonStyle::Primary,
         10.f
     ));
@@ -159,7 +137,7 @@ void CinemaUIApp::setupConcessionsView() {
     });
 
     inputFnbId = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(gInputX, 318.f),
+        sf::Vector2f(gInputX, 400.f),
         sf::Vector2f(205.f, 42.f),
         "Nhập mã SP (VD: RB01)...",
         Theme::scaleFont(15)
@@ -168,7 +146,7 @@ void CinemaUIApp::setupConcessionsView() {
     inputFnbId->setCornerRadius(10.f);
 
     inputFnbName = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(gInputX, 402.f),
+        sf::Vector2f(gInputX, 484.f),
         sf::Vector2f(gInputW, 42.f),
         "Nhập tên món hoặc combo...",
         Theme::scaleFont(15)
@@ -177,7 +155,7 @@ void CinemaUIApp::setupConcessionsView() {
     inputFnbName->setCornerRadius(10.f);
 
     inputFnbPrice = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(gInputX, 656.f),
+        sf::Vector2f(gInputX, 740.f),
         sf::Vector2f(210.f, 42.f),
         "Nhập giá bán...",
         Theme::scaleFont(16)
@@ -186,18 +164,10 @@ void CinemaUIApp::setupConcessionsView() {
     inputFnbPrice->setColors(sf::Color(240, 249, 255), sf::Color(186, 230, 253), sf::Color(2, 132, 199), sf::Color(3, 105, 161), sf::Color(148, 163, 184));
     inputFnbPrice->setCornerRadius(10.f);
 
-    inputFnbNote = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(gInputX, 740.f),
-        sf::Vector2f(gInputW, 40.f),
-        "Ghi chú phục vụ quầy...",
-        Theme::SizeBody
-    ));
-    inputFnbNote->setColors(sf::Color(248, 250, 252), sf::Color(226, 232, 240), sf::Color(2, 132, 199), sf::Color(51, 65, 85), sf::Color(148, 163, 184));
-    inputFnbNote->setCornerRadius(8.f);
-    inputFnbNote->setText("Kèm 02 ống hút giấy tiệt trùng + 02 khăn lạnh Cinestar");
+    inputFnbNote.reset();
 
     inputFnbImage = std::unique_ptr<UIInputBox>(new UIInputBox(
-        sf::Vector2f(gInputX + 114.f, 212.f),
+        sf::Vector2f(gInputX + 114.f, 289.f),
         sf::Vector2f(gInputW - 114.f, 38.f),
         "VD: RB01.jpg, bapphomai.jpg...",
         Theme::SizeBody
@@ -239,8 +209,8 @@ void CinemaUIApp::setupConcessionsView() {
         }
     };
 
-    float btnRow1Y = 792.f;
-    float btnRow2Y = 840.f;
+    float btnRow1Y = 808.f;
+    float btnRow2Y = 860.f;
 
     btnFnbUpdate = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "   Lưu thay đổi",
@@ -458,7 +428,7 @@ void CinemaUIApp::setupConcessionsView() {
     }
     if (retailOpts.empty()) retailOpts.push_back("Chọn món lẻ...");
 
-    float boxY = 462.f;
+    float boxY = 544.f;
     comboItem1Dropdown = std::unique_ptr<DropdownBox>(new DropdownBox(
         sf::Vector2f(gInputX + 16.f, boxY + 41.f),
         sf::Vector2f(245.f, 32.f),
@@ -505,9 +475,32 @@ void CinemaUIApp::renderConcessionsView() {
     fnbBg.setFillColor(sf::Color(248, 250, 252));
     window.draw(fnbBg);
 
-    // 2. Top Navigation & Action Bar (y = 26.f, height = 42.f)
-    float tabY = 26.f;
-    float tabH = 42.f;
+    // 1b. Unified Header Card (synchronized with Shift Report header: white card, radius 12, clean title)
+    float totalHeaderW = (rightColX + rightColW) - leftColX;
+    float hdrY = 16.f;
+    float hdrH = 76.f;
+    RoundedRectRenderer::render(
+        window,
+        sf::Vector2f(leftColX, hdrY),
+        sf::Vector2f(totalHeaderW, hdrH),
+        12.f,
+        sf::Color::White,
+        1.f,
+        sf::Color(226, 232, 240)
+    );
+    sf::Text fnbHdrTitle;
+    fnbHdrTitle.setFont(Theme::FontPrimary);
+    fnbHdrTitle.setCharacterSize(Theme::scaleFont(22));
+    fnbHdrTitle.setStyle(sf::Text::Bold);
+    fnbHdrTitle.setFillColor(sf::Color(15, 23, 42));
+    fnbHdrTitle.setString(toSfString("Quản lý F&B"));
+    sf::FloatRect fhtB = fnbHdrTitle.getLocalBounds();
+    fnbHdrTitle.setPosition(leftColX + 22.f, std::round(hdrY + (hdrH - fhtB.height) * 0.5f - fhtB.top));
+    window.draw(fnbHdrTitle);
+
+    // 2. Top Navigation & Action Bar (y = 108.f, height = 40.f)
+    float tabY = 108.f;
+    float tabH = 40.f;
     float tab1W = 215.f;
     float tab2W = 245.f;
     float tab1X = leftColX;
@@ -608,35 +601,32 @@ void CinemaUIApp::renderConcessionsView() {
     b2Txt.setPosition(std::round(b2X + (bW - b2B.width) / 2.f - b2B.left), std::round(b2Y + (bH - b2B.height) / 2.f - b2B.top));
     window.draw(b2Txt);
 
-    // Top-right Search, Export & Quick Add
+    // Top-right Search & Quick Add
     if (fnbSearchInput) fnbSearchInput->draw(window);
     sf::CircleShape sLens(5.5f);
-    sLens.setPosition(rightColX - 149.f, 40.f);
+    sLens.setPosition(rightColX + 18.f, tabY + 13.f);
     sLens.setFillColor(sf::Color::Transparent);
     sLens.setOutlineThickness(1.6f);
     sLens.setOutlineColor(sf::Color(148, 163, 184));
     window.draw(sLens);
     sf::RectangleShape sHdl(sf::Vector2f(5.f, 1.6f));
-    sHdl.setPosition(rightColX - 140.f, 50.f);
+    sHdl.setPosition(rightColX + 27.f, tabY + 23.f);
     sHdl.setRotation(45.f);
     sHdl.setFillColor(sf::Color(148, 163, 184));
     window.draw(sHdl);
-
-    if (btnFnbExport) btnFnbExport->draw(window);
-    RoundedRectRenderer::render(window, sf::Vector2f(rightColX + 172.f, 39.f), sf::Vector2f(13.f, 15.f), 2.f, sf::Color(240, 249, 255), 1.3f, sf::Color(3, 105, 161));
 
     if (btnFnbQuickAdd) btnFnbQuickAdd->draw(window);
 
     // ==========================================
     // 3. LEFT CARD: Danh Mục Concession Rạp
     // ==========================================
-    float cardY = 92.f;
-    float cardH = 858.f;
+    float cardY = 164.f;
+    float cardH = 788.f;
     RoundedRectRenderer::render(
         window,
         sf::Vector2f(leftColX, cardY),
         sf::Vector2f(leftColW, cardH),
-        14.f,
+        12.f,
         sf::Color::White,
         1.f,
         sf::Color(226, 232, 240)
@@ -695,8 +685,8 @@ void CinemaUIApp::renderConcessionsView() {
     window.draw(sBtnTxt);
 
     // Table Header Bar
-    float tblHeaderY = cardY + 56.f;
-    sf::RectangleShape thBg(sf::Vector2f(leftColW - 2.f, 42.f));
+    float tblHeaderY = cardY + 54.f;
+    sf::RectangleShape thBg(sf::Vector2f(leftColW - 2.f, 40.f));
     thBg.setPosition(leftColX + 1.f, tblHeaderY);
     thBg.setFillColor(sf::Color(248, 250, 252));
     window.draw(thBg);
@@ -811,8 +801,8 @@ void CinemaUIApp::renderConcessionsView() {
         }
     };
 
-    float rowStartY = tblHeaderY + 42.f;
-    float rowH = 82.f;
+    float rowStartY = tblHeaderY + 40.f;
+    float rowH = 78.f;
     int shownCount = 0;
 
     for (size_t v = 0; v < visibleIdx.size() && v < 8; ++v) {
@@ -842,10 +832,10 @@ void CinemaUIApp::renderConcessionsView() {
         rowDiv.setFillColor(sf::Color(241, 245, 249));
         window.draw(rowDiv);
 
-        // 1. HÌNH ẢNH Large Thumbnail Slot (68x68, clean without size badge)
+        // 1. HÌNH ẢNH Large Thumbnail Slot (64x64, clean without size badge)
         float tx = colX[0] - 4.f, ty = ry + 7.f;
         std::string rowImgPath = fnbImagePaths.count(code) ? fnbImagePaths[code] : "";
-        drawFnbImageBox(code, rowImgPath, tx, ty, 68.f, 68.f, 12.f, false);
+        drawFnbImageBox(code, rowImgPath, tx, ty, 64.f, 64.f, 12.f, false);
 
         // 2. MÃ SP
         float maxCodeW = colX[2] - colX[1] - 10.f;
@@ -948,15 +938,8 @@ void CinemaUIApp::renderConcessionsView() {
         shownCount++;
     }
 
-    // Left Card Footer ("Hiển thị 8 trên 8 sản phẩm F&B" + [<] [1] [>])
+    // Left Card Footer ([<] [1] [>])
     float footerY = cardY + cardH - 42.f;
-    sf::Text fnbFoot;
-    fnbFoot.setFont(Theme::FontPrimary);
-    fnbFoot.setCharacterSize(Theme::scaleFont(13));
-    fnbFoot.setFillColor(sf::Color(100, 116, 139));
-    fnbFoot.setString(toSfString("Hiển thị " + std::to_string(shownCount) + " trên " + std::to_string(fnbList.size()) + " sản phẩm F&B"));
-    fnbFoot.setPosition(leftColX + 24.f, footerY + 4.f);
-    window.draw(fnbFoot);
 
     float pgX = leftColX + leftColW - 118.f;
     RoundedRectRenderer::render(window, sf::Vector2f(pgX, footerY), sf::Vector2f(28.f, 28.f), 6.f, sf::Color::White, 1.f, sf::Color(226, 232, 240));
@@ -983,11 +966,13 @@ void CinemaUIApp::renderConcessionsView() {
     // ==========================================
     // 4. RIGHT CARD: Thông tin sản phẩm F&B
     // ==========================================
+    bool isComboMode = (fnbFormLoai == "Combo");
+    float rightCardH = isComboMode ? cardH : 592.f;
     RoundedRectRenderer::render(
         window,
         sf::Vector2f(rightColX, cardY),
-        sf::Vector2f(rightColW, cardH),
-        14.f,
+        sf::Vector2f(rightColW, rightCardH),
+        12.f,
         sf::Color::White,
         1.f,
         sf::Color(226, 232, 240)
@@ -1062,7 +1047,7 @@ void CinemaUIApp::renderConcessionsView() {
 
     // 96x96 Large Square Product Image Frame (same clean square style as Left Table, larger size)
     std::string previewCode = inputFnbId ? inputFnbId->getText() : "";
-    drawFnbImageBox(previewCode, "", gInputX, 182.f, 96.f, 96.f, 14.f, true);
+    drawFnbImageBox(previewCode, "", gInputX, 260.f, 96.f, 96.f, 14.f, true);
 
     // Row 1: MÃ SẢN PHẨM & HÌNH THỨC PHỤC VỤ
     sf::Text lblCode;
@@ -1075,10 +1060,11 @@ void CinemaUIApp::renderConcessionsView() {
     } else {
         lblCode.setString(toSfString("MÃ SẢN PHẨM *"));
     }
-    lblCode.setPosition(gInputX, 294.f);
+    lblCode.setPosition(gInputX, 376.f);
     window.draw(lblCode);
 
     if (inputFnbId) {
+        inputFnbId->setPosition(sf::Vector2f(gInputX, 400.f));
         if (isEditingFnb) {
             inputFnbId->setEnabled(false);
             inputFnbId->setColors(sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(226, 232, 240), sf::Color(100, 116, 139), sf::Color(148, 163, 184));
@@ -1095,17 +1081,16 @@ void CinemaUIApp::renderConcessionsView() {
     lblType.setStyle(sf::Text::Bold);
     lblType.setFillColor(sf::Color(71, 85, 105));
     lblType.setString(toSfString("HÌNH THỨC PHỤC VỤ"));
-    lblType.setPosition(gInputX + 220.f, 294.f);
+    lblType.setPosition(gInputX + 220.f, 376.f);
     window.draw(lblType);
 
     // Segmented Toggle: [ Món lẻ | Combo gói ]
     float segX = gInputX + 220.f;
-    float segY = 318.f;
+    float segY = 400.f;
     float segW = 218.f;
     float segH = 42.f;
     RoundedRectRenderer::render(window, sf::Vector2f(segX, segY), sf::Vector2f(segW, segH), 10.f, sf::Color(241, 245, 249), 1.f, sf::Color(226, 232, 240));
 
-    bool isComboMode = (fnbFormLoai == "Combo");
     float halfSegW = (segW - 8.f) / 2.f;
     RoundedRectRenderer::render(
         window,
@@ -1144,17 +1129,19 @@ void CinemaUIApp::renderConcessionsView() {
     lblName.setStyle(sf::Text::Bold);
     lblName.setFillColor(sf::Color(71, 85, 105));
     lblName.setString(toSfString("TÊN SẢN PHẨM HIỂN THỊ QUẦY"));
-    lblName.setPosition(gInputX, 378.f);
+    lblName.setPosition(gInputX, 460.f);
     window.draw(lblName);
 
-    if (inputFnbName) inputFnbName->draw(window);
+    if (inputFnbName) {
+        inputFnbName->setPosition(sf::Vector2f(gInputX, 484.f));
+        inputFnbName->draw(window);
+    }
 
-    float curRow4Y = 632.f;
-    float curRow5Y = 716.f;
+    float curRow4Y = 716.f;
 
     // Row 3: Chi tiết định lượng thành phần Combo Box (Chỉ hiển thị khi là Combo)
     if (isComboMode) {
-        float boxY = 462.f;
+        float boxY = 544.f;
         float boxH = 152.f;
         RoundedRectRenderer::render(window, sf::Vector2f(gInputX, boxY), sf::Vector2f(gInputW, boxH), 12.f, sf::Color(240, 249, 255), 1.f, sf::Color(224, 242, 254));
 
@@ -1303,12 +1290,10 @@ void CinemaUIApp::renderConcessionsView() {
         comboPriceTxt.setPosition(gInputX + gInputW - 14.f - cpB.width, boxY + 124.f);
         window.draw(comboPriceTxt);
 
-        curRow4Y = 632.f;
-        curRow5Y = 716.f;
+        curRow4Y = 716.f;
     } else {
-        // Khi chọn Món lẻ: Không hiện box định lượng, kéo các dòng bên dưới lên
-        curRow4Y = 462.f;
-        curRow5Y = 546.f;
+        // Khi chọn Món lẻ: Không hiện box định lượng, kéo các dòng bên dưới lên gọn gàng
+        curRow4Y = 550.f;
     }
 
     // Row 4: GIÁ BÁN NIÊM YẾT (VNĐ) & TRẠNG THÁI KINH DOANH
@@ -1377,26 +1362,14 @@ void CinemaUIApp::renderConcessionsView() {
     swKnob.setPosition(fnbFormActive ? (swX + 23.f) : (swX + 3.f), swY + 3.f);
     window.draw(swKnob);
 
-    // Row 5: GHI CHÚ QUẦY CONCESSION
-    sf::Text lblNote;
-    lblNote.setFont(Theme::FontPrimary);
-    lblNote.setCharacterSize(Theme::scaleFont(12));
-    lblNote.setStyle(sf::Text::Bold);
-    lblNote.setFillColor(sf::Color(71, 85, 105));
-    lblNote.setString(toSfString("GHI CHÚ QUẦY CONCESSION"));
-    lblNote.setPosition(gInputX, curRow5Y);
-    window.draw(lblNote);
-
-    if (inputFnbNote) {
-        inputFnbNote->setPosition(sf::Vector2f(gInputX, curRow5Y + 24.f));
-        inputFnbNote->draw(window);
-    }
-
-    // 4 Action Buttons at bottom of Right Card
-    if (btnFnbCreate) btnFnbCreate->draw(window);
-    if (btnFnbDelete) btnFnbDelete->draw(window);
-    if (btnFnbUpdate) btnFnbUpdate->draw(window);
-    if (btnFnbClear) btnFnbClear->draw(window);
+    // 4 Action Buttons cleanly positioned right below Price/Status (no empty gap in Combo or Retail mode)
+    float halfBtnW = (gInputW - 14.f) / 2.f;
+    float btnRow1Y = curRow4Y + 92.f;
+    float btnRow2Y = btnRow1Y + 52.f;
+    if (btnFnbUpdate) { btnFnbUpdate->setPosition(sf::Vector2f(gInputX, btnRow1Y)); btnFnbUpdate->draw(window); }
+    if (btnFnbCreate) { btnFnbCreate->setPosition(sf::Vector2f(gInputX + halfBtnW + 14.f, btnRow1Y)); btnFnbCreate->draw(window); }
+    if (btnFnbDelete) { btnFnbDelete->setPosition(sf::Vector2f(gInputX, btnRow2Y)); btnFnbDelete->draw(window); }
+    if (btnFnbClear) { btnFnbClear->setPosition(sf::Vector2f(gInputX + halfBtnW + 14.f, btnRow2Y)); btnFnbClear->draw(window); }
 }
 
 } // namespace UI

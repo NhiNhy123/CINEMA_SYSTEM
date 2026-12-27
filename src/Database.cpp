@@ -21,6 +21,8 @@
 #include <map>
 #include <set>
 #include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -45,7 +47,7 @@ struct TableDefinition {
 const TableDefinition tables[] = {
     {"food_and_beverages", "CREATE TABLE IF NOT EXISTS food_and_beverages (maMatHang TEXT,tenMatHang TEXT,loai TEXT,giaTien TEXT,trangThaiKinhDoanh TEXT)", 5},
     {"promotions", "CREATE TABLE IF NOT EXISTS promotions (maKhuyenMai TEXT,tenKhuyenMai TEXT,maCode TEXT,phanTramGiam TEXT,mucGiamToiDa TEXT,ngayBatDau TEXT,ngayKetThuc TEXT,phamViApDung TEXT)", 8},
-    {"invoices", "CREATE TABLE IF NOT EXISTS invoices (maHoaDon TEXT,maKhachHang TEXT,maNhanVien TEXT,thoiGianLap TEXT,tongTien TEXT,hinhThucThanhToan TEXT,maGiaoDich TEXT,trangThaiThanhToan TEXT,maCa TEXT)", 9},
+    {"invoices", "CREATE TABLE IF NOT EXISTS invoices (maHoaDon TEXT,maKhachHang TEXT,maNhanVien TEXT,thoiGianLap TEXT,tongTien TEXT,hinhThucThanhToan TEXT,maGiaoDich TEXT,trangThaiThanhToan TEXT,maCa TEXT,maKhuyenMai TEXT,tienGiamVoucher TEXT,tenVoucher TEXT,tienGoc REAL NOT NULL DEFAULT 0,soDiemQuyDoi INTEGER NOT NULL DEFAULT 0,tienGiamDiem REAL NOT NULL DEFAULT 0)", 15},
     {"invoice_fb_items", "CREATE TABLE IF NOT EXISTS invoice_fb_items (maHoaDon TEXT,maMatHang TEXT,tenMatHangTaiThoiDiem TEXT,soLuong TEXT,donGiaTaiThoiDiem TEXT,thanhTien TEXT)", 6},
     {"showtimes", "CREATE TABLE IF NOT EXISTS showtimes (maSuatChieu TEXT,maPhim TEXT,maPhong TEXT,ngayChieu TEXT,gioBatDau TEXT,gioKetThuc TEXT,giaVeCoBan TEXT)", 7},
     {"tickets", "CREATE TABLE IF NOT EXISTS tickets (maVe TEXT,maHoaDon TEXT,maSuatChieu TEXT,maGhe TEXT,giaVeThucTe TEXT,maQRCode TEXT,trangThaiSuDung TEXT)", 7},
@@ -53,7 +55,7 @@ const TableDefinition tables[] = {
     {"nhat_ky_hoat_dong", "CREATE TABLE IF NOT EXISTS nhat_ky_hoat_dong (thoiGian TEXT,maNguoiDung TEXT,vaiTro TEXT,hanhDong TEXT,chiTiet TEXT)", 5},
     {"users", "CREATE TABLE IF NOT EXISTS users (maNguoiDung TEXT,hoTen TEXT,soDienThoai TEXT,email TEXT,ngaySinh TEXT,gioiTinh TEXT,cccd TEXT,taiKhoan TEXT,matKhau TEXT,vaiTro TEXT,trangThaiLamViec TEXT,trangThaiTaiKhoan TEXT)", 12},
     {"customers", "CREATE TABLE IF NOT EXISTS customers (maKhachHang TEXT,diemTichLuy TEXT,hangThanhVien TEXT,tongChiTieu TEXT)", 4},
-    {"customer_points_history", "CREATE TABLE IF NOT EXISTS customer_points_history (maGiaoDichDiem TEXT,maKhachHang TEXT,loaiGiaoDich TEXT,soDiem TEXT,noiDung TEXT,thoiGian TEXT)", 6},
+    {"customer_points_history", "CREATE TABLE IF NOT EXISTS customer_points_history (maGiaoDichDiem TEXT,maKhachHang TEXT,loaiGiaoDich TEXT,soDiem TEXT,noiDung TEXT,thoiGian TEXT,maHoaDon TEXT)", 7},
     {"genres", "CREATE TABLE IF NOT EXISTS genres (maTheLoai TEXT,tenTheLoai TEXT)", 2},
     {"movie_genres", "CREATE TABLE IF NOT EXISTS movie_genres (maPhim TEXT,maTheLoai TEXT)", 2},
     {"movies", "CREATE TABLE IF NOT EXISTS movies (maPhim TEXT,tenPhim TEXT,thoiLuong TEXT,nhanDoTuoi TEXT,ngayKhoiChieu TEXT,ngayKetThuc TEXT,moTa TEXT,poster TEXT)", 8},
@@ -240,6 +242,77 @@ bool openDatabase() {
     for (size_t i = 0; i < tableCount; ++i) {
         if (!executeSql(tables[i].createSql)) return false;
     }
+    sqlite3_stmt* invoiceColumns = NULL;
+    bool hasMaKhuyenMai = false;
+    bool hasTienGiamVoucher = false;
+    bool hasTenVoucher = false;
+    bool hasTienGoc = false;
+    bool hasSoDiemQuyDoi = false;
+    bool hasTienGiamDiem = false;
+    if (sqlite3_prepare_v2(databaseHandle, "PRAGMA table_info(invoices);", -1, &invoiceColumns, NULL) == SQLITE_OK) {
+        while (sqlite3_step(invoiceColumns) == SQLITE_ROW) {
+            const char* name = reinterpret_cast<const char*>(sqlite3_column_text(invoiceColumns, 1));
+            if (name && std::string(name) == "maKhuyenMai") hasMaKhuyenMai = true;
+            if (name && std::string(name) == "tienGiamVoucher") hasTienGiamVoucher = true;
+            if (name && std::string(name) == "tenVoucher") hasTenVoucher = true;
+            if (name && std::string(name) == "tienGoc") hasTienGoc = true;
+            if (name && std::string(name) == "soDiemQuyDoi") hasSoDiemQuyDoi = true;
+            if (name && std::string(name) == "tienGiamDiem") hasTienGiamDiem = true;
+        }
+        sqlite3_finalize(invoiceColumns);
+    }
+    if (!hasMaKhuyenMai) executeSql("ALTER TABLE invoices ADD COLUMN maKhuyenMai TEXT;");
+    if (!hasTienGiamVoucher) executeSql("ALTER TABLE invoices ADD COLUMN tienGiamVoucher REAL NOT NULL DEFAULT 0;");
+    if (!hasTenVoucher) executeSql("ALTER TABLE invoices ADD COLUMN tenVoucher TEXT NOT NULL DEFAULT '';");
+    if (!hasTienGoc) executeSql("ALTER TABLE invoices ADD COLUMN tienGoc REAL NOT NULL DEFAULT 0;");
+    if (!hasSoDiemQuyDoi) executeSql("ALTER TABLE invoices ADD COLUMN soDiemQuyDoi INTEGER NOT NULL DEFAULT 0;");
+    if (!hasTienGiamDiem) executeSql("ALTER TABLE invoices ADD COLUMN tienGiamDiem REAL NOT NULL DEFAULT 0;");
+    executeSql("UPDATE invoices SET maKhuyenMai = NULL WHERE maKhuyenMai = '';");
+    executeSql("UPDATE invoices SET tienGiamVoucher = 0 WHERE tienGiamVoucher IS NULL;");
+    executeSql("UPDATE invoices SET tenVoucher = '' WHERE tenVoucher IS NULL;");
+    executeSql("UPDATE invoices SET tienGoc = 0 WHERE tienGoc IS NULL;");
+    executeSql("UPDATE invoices SET soDiemQuyDoi = 0 WHERE soDiemQuyDoi IS NULL;");
+    executeSql("UPDATE invoices SET tienGiamDiem = 0 WHERE tienGiamDiem IS NULL;");
+
+    sqlite3_stmt* ptHistColumns = NULL;
+    bool hasPtMaHoaDon = false;
+    if (sqlite3_prepare_v2(databaseHandle, "PRAGMA table_info(customer_points_history);", -1, &ptHistColumns, NULL) == SQLITE_OK) {
+        while (sqlite3_step(ptHistColumns) == SQLITE_ROW) {
+            const char* name = reinterpret_cast<const char*>(sqlite3_column_text(ptHistColumns, 1));
+            if (name && std::string(name) == "maHoaDon") hasPtMaHoaDon = true;
+        }
+        sqlite3_finalize(ptHistColumns);
+    }
+    if (!hasPtMaHoaDon) executeSql("ALTER TABLE customer_points_history ADD COLUMN maHoaDon TEXT;");
+    executeSql("CREATE INDEX IF NOT EXISTS idx_customer_points_history_hd ON customer_points_history(maHoaDon);");
+    executeSql("CREATE TABLE IF NOT EXISTS shift_invoice_links ("
+               "maCa TEXT NOT NULL, "
+               "maHoaDon TEXT NOT NULL UNIQUE, "
+               "PRIMARY KEY (maCa, maHoaDon), "
+               "FOREIGN KEY (maCa) REFERENCES shift_managements(maCa), "
+               "FOREIGN KEY (maHoaDon) REFERENCES invoices(maHoaDon));");
+    executeSql("CREATE INDEX IF NOT EXISTS idx_shift_invoice_links_maCa ON shift_invoice_links(maCa);");
+    executeSql("CREATE TABLE IF NOT EXISTS invoice_voucher_usage ("
+               "maHoaDon TEXT NOT NULL, "
+               "maKhuyenMai TEXT NOT NULL, "
+               "soTienGiam REAL NOT NULL CHECK (soTienGiam >= 0), "
+               "thoiDiemApDung TEXT NOT NULL, "
+               "PRIMARY KEY (maHoaDon, maKhuyenMai), "
+               "UNIQUE (maHoaDon), "
+               "FOREIGN KEY (maHoaDon) REFERENCES invoices(maHoaDon), "
+               "FOREIGN KEY (maKhuyenMai) REFERENCES promotions(maKhuyenMai));");
+    executeSql("CREATE INDEX IF NOT EXISTS idx_invoice_voucher_usage_km ON invoice_voucher_usage(maKhuyenMai);");
+    executeSql("CREATE TABLE IF NOT EXISTS invoice_point_redemptions ("
+               "maHoaDon TEXT PRIMARY KEY, "
+               "maKhachHang TEXT NOT NULL, "
+               "maGiaoDichDiem TEXT NOT NULL UNIQUE, "
+               "soDiemDaDung INTEGER NOT NULL CHECK (soDiemDaDung > 0), "
+               "soTienGiam REAL NOT NULL CHECK (soTienGiam >= 0), "
+               "thoiDiemApDung TEXT NOT NULL, "
+               "FOREIGN KEY (maHoaDon) REFERENCES invoices(maHoaDon), "
+               "FOREIGN KEY (maKhachHang) REFERENCES customers(maKhachHang), "
+               "FOREIGN KEY (maGiaoDichDiem) REFERENCES customer_points_history(maGiaoDichDiem));");
+    executeSql("CREATE INDEX IF NOT EXISTS idx_invoice_point_redemptions_kh ON invoice_point_redemptions(maKhachHang);");
     executeSql("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_maNguoiDung ON users (maNguoiDung);");
     executeSql("CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_maKhachHang ON customers (maKhachHang);");
     return true;
@@ -461,6 +534,7 @@ bool Database::ghiLichSuGiaoDichDiem(const vector<GiaoDichDiem>& danhSachGD) {
         row.push_back(toText(item.getSoDiem()));
         row.push_back(item.getNoiDung());
         row.push_back(item.getThoiGian());
+        row.push_back("");
         rows.push_back(row);
     }
     return writeTable("customer_points_history", rows);
@@ -957,16 +1031,21 @@ bool Database::chotGheSuatChieu(const string& maSC, const vector<string>& danhSa
     if (danhSachGhe.empty() || maPhienGiu.empty()) return false;
     vector<pair<string, string> > trangThaiGhe;
     docTrangThaiGheSuatChieu(maSC, trangThaiGhe);
+    std::unordered_map<string, string> seatStatusById;
+    seatStatusById.reserve(trangThaiGhe.size());
+    for (const auto& seatStatus : trangThaiGhe) {
+        seatStatusById.emplace(seatStatus.first, seatStatus.second);
+    }
+
     const time_t hienTai = time(NULL);
     for (size_t i = 0; i < danhSachGhe.size(); ++i) {
+        const auto seatStatus = seatStatusById.find(danhSachGhe[i]);
         bool hopLe = false;
-        for (size_t j = 0; j < trangThaiGhe.size(); ++j) {
+        if (seatStatus != seatStatusById.end()) {
             string maPhienDangGiu;
-            if (trangThaiGhe[j].first == danhSachGhe[i] &&
-                giuGheConHan(trangThaiGhe[j].second, hienTai, &maPhienDangGiu) &&
+            if (giuGheConHan(seatStatus->second, hienTai, &maPhienDangGiu) &&
                 maPhienDangGiu == maPhienGiu) {
                 hopLe = true;
-                break;
             }
         }
         if (!hopLe) return false;
@@ -974,9 +1053,10 @@ bool Database::chotGheSuatChieu(const string& maSC, const vector<string>& danhSa
 
     vector<vector<string> > rows;
     if (!readTable("seat_status", rows)) return false;
+    const std::unordered_set<string> selectedSeatIds(danhSachGhe.begin(), danhSachGhe.end());
     for (size_t i = 0; i < rows.size(); ++i) {
         if (rows[i].size() < 3 || rows[i][0] != maSC) continue;
-        if (find(danhSachGhe.begin(), danhSachGhe.end(), rows[i][1]) != danhSachGhe.end()) {
+        if (selectedSeatIds.count(rows[i][1]) > 0) {
             rows[i][2] = "DaDat";
         }
     }
@@ -1072,6 +1152,22 @@ static bool ghiFileGiaoDichFNB(const vector<FoodAndBeverage>& fnb, const vector<
         row.push_back(invoice.getHinhThucThanhToan());
         row.push_back(invoice.getMaGiaoDich());
         row.push_back(invoice.getTrangThaiThanhToan());
+        row.push_back(invoice.getMaCa());
+        row.push_back(invoice.getMaKhuyenMai());
+        row.push_back(toPreciseText(invoice.getTienGiamVoucher()));
+        string resolvedVoucherName = "";
+        if (!invoice.getMaKhuyenMai().empty()) {
+            for (size_t k = 0; k < km.size(); ++k) {
+                if (km[k].getMaKhuyenMai() == invoice.getMaKhuyenMai()) {
+                    resolvedVoucherName = km[k].getTenKhuyenMai();
+                    break;
+                }
+            }
+        }
+        row.push_back(resolvedVoucherName);
+        row.push_back(toPreciseText(invoice.getTienGoc()));
+        row.push_back(toText(invoice.getSoDiemQuyDoi()));
+        row.push_back(toPreciseText(invoice.getTienGiamDiem()));
         invoiceRows.push_back(row);
         const vector<InvoiceFBItem>& items = hd[i].getChiTietFB();
         for (size_t j = 0; j < items.size(); ++j) {
@@ -1151,7 +1247,20 @@ void Database::docDanhSachHoaDon(vector<Invoice>& ds) {
         !readTable("invoice_fb_items", items)) return;
     for (size_t i = 0; i < invoices.size(); ++i) {
         const vector<string>& row = invoices[i];
-        if (row.size() >= 8) {
+        if (row.size() >= 9) {
+            double discount = 0.0;
+            if (row.size() >= 11 && !row[10].empty()) {
+                discount = atof(row[10].c_str());
+            }
+            Invoice inv(row[0], row[1], row[2], row[3],
+                        atof(row[4].c_str()), row[5], row[6], row[7],
+                        row[9], discount, row[8]);
+            double goc = (row.size() >= 13 && !row[12].empty()) ? atof(row[12].c_str()) : 0.0;
+            int diemQD = (row.size() >= 14 && !row[13].empty()) ? atoi(row[13].c_str()) : 0;
+            double giamDiem = (row.size() >= 15 && !row[14].empty()) ? atof(row[14].c_str()) : 0.0;
+            inv.setFinancialSnapshot(goc, diemQD, giamDiem);
+            ds.push_back(inv);
+        } else if (row.size() >= 8) {
             ds.push_back(Invoice(row[0], row[1], row[2], row[3],
                                  atof(row[4].c_str()), row[5], row[6], row[7]));
         }

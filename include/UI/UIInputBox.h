@@ -25,6 +25,7 @@ protected:
     bool isVisible;
     bool isEnabled;
     bool isMultiLine;
+    mutable float multiLineScrollY;
 
     std::size_t cursorPos;
     std::size_t selAnchor;
@@ -69,7 +70,7 @@ public:
         unsigned int fSize = Theme::SizeBody
     ) : position(pos), size(sz), placeholder(holder), fontSize(fSize),
         font(&Theme::FontPrimary), isFocused(false), isVisible(true),
-        isEnabled(true), isMultiLine(false), cursorPos(0), selAnchor(0),
+        isEnabled(true), isMultiLine(false), multiLineScrollY(0.f), cursorPos(0), selAnchor(0),
         isDraggingSelection(false), showCursor(true), cornerRadius(Theme::RadiusMedium),
         textInset(14.f), rightInset(14.f), backgroundColor(Theme::InputBg),
         borderColor(Theme::InputBorder), focusColor(Theme::InputFocus),
@@ -124,6 +125,27 @@ public:
         cursorPos = unicodeText.getSize();
         selAnchor = cursorPos;
         isDraggingSelection = false;
+        multiLineScrollY = 0.f;
+    }
+
+    bool handleMouseWheelScrolled(float delta, sf::Vector2f mousePos) {
+        if (!isVisible || !isEnabled || !isActuallyMultiLine()) return false;
+        if (!contains(mousePos)) return false;
+        if (!font) return false;
+
+        float maxTextWidth = size.x - textInset - rightInset;
+        if (maxTextWidth < 10.f) maxTextWidth = 10.f;
+        float topPadding = 10.f;
+        float lineSpacing = font->getLineSpacing(fontSize);
+        if (lineSpacing < static_cast<float>(fontSize) + 4.f) {
+            lineSpacing = static_cast<float>(fontSize) + 6.f;
+        }
+        auto spans = wrapTextWithSpans(getDisplayText(), maxTextWidth, *font, fontSize);
+        float visibleH = size.y - 2.0f * topPadding;
+        float totalH = spans.size() * lineSpacing;
+        float maxScroll = std::max(0.f, totalH - visibleH);
+        multiLineScrollY = std::clamp(multiLineScrollY - delta * 28.f, 0.f, maxScroll);
+        return true;
     }
 
     std::string getText() const {
@@ -277,7 +299,9 @@ public:
             auto spans = wrapTextWithSpans(disp, maxTextWidth, *font, fontSize);
             float visibleH = size.y - 2.0f * topPadding;
             float totalH = spans.size() * lineSpacing;
-            float scrollOffsetY = (totalH > visibleH) ? (totalH - visibleH) : 0.f;
+            float maxScroll = std::max(0.f, totalH - visibleH);
+            multiLineScrollY = std::clamp(multiLineScrollY, 0.f, maxScroll);
+            float scrollOffsetY = multiLineScrollY;
 
             float relY = mousePos.y - (position.y + topPadding) + scrollOffsetY;
             int lineIdx = static_cast<int>(std::floor(relY / lineSpacing));
@@ -665,10 +689,9 @@ public:
 
                 float visibleH = size.y - 2.0f * topPadding;
                 float totalH = spans.size() * lineSpacing;
-                float scrollOffsetY = 0.f;
-                if (totalH > visibleH) {
-                    scrollOffsetY = totalH - visibleH;
-                }
+                float maxScroll = std::max(0.f, totalH - visibleH);
+                multiLineScrollY = std::clamp(multiLineScrollY, 0.f, maxScroll);
+                float scrollOffsetY = multiLineScrollY;
 
                 sf::Text mt;
                 mt.setFont(*font);
@@ -730,6 +753,17 @@ public:
                     cursor.setFillColor(focusColor);
                     cursor.setPosition(cursorX, cursorY - 1.f);
                     target.draw(cursor);
+                }
+
+                // Subtle vertical scrollbar thumb when content exceeds visible height
+                if (maxScroll > 0.5f) {
+                    float trackX = position.x + size.x - 8.f;
+                    float trackY = position.y + 8.f;
+                    float trackH = std::max(16.f, size.y - 16.f);
+                    float thumbH = std::max(22.f, trackH * (visibleH / totalH));
+                    float thumbY = trackY + (multiLineScrollY / maxScroll) * (trackH - thumbH);
+                    RoundedRectRenderer::render(target, sf::Vector2f(trackX, trackY), sf::Vector2f(4.f, trackH), 2.f, sf::Color(226, 232, 240));
+                    RoundedRectRenderer::render(target, sf::Vector2f(trackX, thumbY), sf::Vector2f(4.f, thumbH), 2.f, sf::Color(148, 163, 184));
                 }
             }
         } else {

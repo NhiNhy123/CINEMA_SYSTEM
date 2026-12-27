@@ -276,9 +276,21 @@ Customer xuLyThongTinKhachHangCRM(Database& db, double tongTienHoaDon, double& s
     db.docLichSuGiaoDichDiem(danhSachGDCapNhat);
 
     if (daDoiDiem) {
-        stringstream ssGD;
-        ssGD << "GD0" << (danhSachGDCapNhat.size() + 1);
-        danhSachGDCapNhat.push_back(GiaoDichDiem(ssGD.str(), maKHThaoTac, "DoiDiem",
+        int maxGd = 0;
+        for (const auto& gd : danhSachGDCapNhat) {
+            const string& id = gd.getMaGiaoDich();
+            if (id.size() > 2 && id[0] == 'G' && id[1] == 'D') {
+                string numPart = id.substr(2);
+                bool allDig = !numPart.empty();
+                for (unsigned char ch : numPart) { if (!std::isdigit(ch)) { allDig = false; break; } }
+                if (allDig) {
+                    try { maxGd = std::max(maxGd, std::stoi(numPart)); } catch (...) {}
+                }
+            }
+        }
+        char gdBuf[32];
+        std::snprintf(gdBuf, sizeof(gdBuf), "GD%02d", maxGd + 1);
+        danhSachGDCapNhat.push_back(GiaoDichDiem(string(gdBuf), maKHThaoTac, "DoiDiem",
                                                 soDiemDaDoi, "Đổi điểm khi thanh toán", thoiGian));
     }
     if (khachHangTimThay != NULL) {
@@ -695,9 +707,33 @@ void TicketManager::quyTrinhBanVe(Database& db, const string& maNV) {
     invoiceMgr.taiDuLieu(db);
     vector<Invoice> hoaDonTruocGiaoDich;
     db.docDanhSachHoaDon(hoaDonTruocGiaoDich);
-    stringstream ssMaHoaDonDuKien;
-    ssMaHoaDonDuKien << "HD_" << (hoaDonTruocGiaoDich.size() + 1);
-    const string maHoaDonDuKien = ssMaHoaDonDuKien.str();
+    int maxHdNum = 0;
+    for (size_t i = 0; i < hoaDonTruocGiaoDich.size(); ++i) {
+        const string& existingId = hoaDonTruocGiaoDich[i].getMaHoaDon();
+        if (existingId.size() > 2 && existingId[0] == 'H' && existingId[1] == 'D') {
+            bool allDigits = true;
+            for (size_t k = 2; k < existingId.size(); ++k) {
+                if (existingId[k] < '0' || existingId[k] > '9') { allDigits = false; break; }
+            }
+            if (allDigits) {
+                int v = atoi(existingId.substr(2).c_str());
+                if (v > maxHdNum) maxHdNum = v;
+            }
+        }
+    }
+    int nextHdNum = maxHdNum + 1;
+    string maHoaDonDuKienTmp;
+    while (true) {
+        stringstream ssMaHoaDonDuKien;
+        ssMaHoaDonDuKien << "HD" << (nextHdNum < 10 ? "0" : "") << nextHdNum++;
+        string cand = ssMaHoaDonDuKien.str();
+        bool dup = false;
+        for (size_t i = 0; i < hoaDonTruocGiaoDich.size(); ++i) {
+            if (hoaDonTruocGiaoDich[i].getMaHoaDon() == cand) { dup = true; break; }
+        }
+        if (!dup) { maHoaDonDuKienTmp = cand; break; }
+    }
+    const string maHoaDonDuKien = maHoaDonDuKienTmp;
     if (!db.batDauGiaoDichBanVe()) {
         giaiPhongGheCuaPhien(db, selectedSC, dsGheChon, maPhienGiu);
         return;
@@ -742,10 +778,22 @@ void TicketManager::quyTrinhBanVe(Database& db, const string& maNV) {
                            : "Tích điểm từ hóa đơn bán vé";
             danhSachKHCapNhat[i].tichDiem(soDiemThuong, noiDung, thoiGianThanhToan);
 
-            stringstream ssGD;
-            ssGD << "GD0" << (danhSachGDCapNhat.size() + 1);
+            int maxGd = 0;
+            for (const auto& gd : danhSachGDCapNhat) {
+                const string& id = gd.getMaGiaoDich();
+                if (id.size() > 2 && id[0] == 'G' && id[1] == 'D') {
+                    string numPart = id.substr(2);
+                    bool allDig = !numPart.empty();
+                for (unsigned char ch : numPart) { if (!std::isdigit(ch)) { allDig = false; break; } }
+                    if (allDig) {
+                        try { maxGd = std::max(maxGd, std::stoi(numPart)); } catch (...) {}
+                    }
+                }
+            }
+            char gdBuf[32];
+            std::snprintf(gdBuf, sizeof(gdBuf), "GD%02d", maxGd + 1);
             danhSachGDCapNhat.push_back(GiaoDichDiem(
-                ssGD.str(), maKH, "TichDiem", soDiemThuong, noiDung, thoiGianThanhToan));
+                string(gdBuf), maKH, "TichDiem", soDiemThuong, noiDung, thoiGianThanhToan));
         }
         daCapNhatKhachHang = true;
         break;

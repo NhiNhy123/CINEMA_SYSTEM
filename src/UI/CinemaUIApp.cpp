@@ -908,6 +908,33 @@ void CinemaUIApp::handleEvents() {
                 }
             }
             if (capturedByDropdown) continue;
+
+            // Mouse wheel vertical scroll for Selected Seats (Card 1) and Selected F&B (Card 2)
+            if (event.type == sf::Event::MouseWheelScrolled && !posFnbModalOpen && !posPromoDropdownOpen && !posPointsModalOpen && !posQuickRegModalOpen) {
+                float rightStartX = 250.f + 14.f + 948.f + 14.f; // 1226.f
+                float rightW = 450.f;
+                if (mousePos.x >= rightStartX && mousePos.x <= rightStartX + rightW) {
+                    if (mousePos.y >= 74.f && mousePos.y <= 74.f + 166.f) {
+                        float maxSeatScroll = std::max(0.f, static_cast<float>(selectedSeatCodes.size()) * 44.f - 92.f);
+                        posSeatScrollOffset -= event.mouseWheelScroll.delta * 36.f;
+                        if (posSeatScrollOffset < 0.f) posSeatScrollOffset = 0.f;
+                        if (posSeatScrollOffset > maxSeatScroll) posSeatScrollOffset = maxSeatScroll;
+                        continue;
+                    } else if (mousePos.y >= 248.f && mousePos.y <= 248.f + 152.f) {
+                        std::vector<std::string> uniqNames;
+                        for (const auto& f : posSelectedFnb) {
+                            if (std::find(uniqNames.begin(), uniqNames.end(), f.first) == uniqNames.end())
+                                uniqNames.push_back(f.first);
+                        }
+                        float fnbContentH = (uniqNames.size() == 1) ? 54.f : static_cast<float>(uniqNames.size()) * 42.f;
+                        float maxFnbScroll = std::max(0.f, fnbContentH - 82.f);
+                        posFnbScrollOffset -= event.mouseWheelScroll.delta * 36.f;
+                        if (posFnbScrollOffset < 0.f) posFnbScrollOffset = 0.f;
+                        if (posFnbScrollOffset > maxFnbScroll) posFnbScrollOffset = maxFnbScroll;
+                        continue;
+                    }
+                }
+            }
         }
 
         if (currentTab == ActiveTab::CRM && crmTierDropdown && crmTierDropdown->getExpanded()) {
@@ -1172,9 +1199,15 @@ void CinemaUIApp::handleEvents() {
             switch (currentTab) {
                 case ActiveTab::Movies:
                     if (movieSubTab == 0) {
-                        chain = {inputMovieId.get(), inputMovieTitle.get(), inputMovieDuration.get(),
-                                 inputMovieReleaseDate.get(), inputMovieEndDate.get(),
-                                 inputMovieGenre.get(), inputMoviePoster.get(), inputMovieDesc.get()};
+                        if (selectedMovieRowIdx >= 0) {
+                            chain = {inputMovieId.get(), inputMovieTitle.get(), inputMovieDuration.get(),
+                                     inputMovieReleaseDate.get(), inputMovieEndDate.get(),
+                                     inputMovieGenre.get(), inputMoviePoster.get(), inputMovieDesc.get()};
+                        } else {
+                            chain = {inputMovieTitle.get(), inputMovieDuration.get(),
+                                     inputMovieReleaseDate.get(), inputMovieEndDate.get(),
+                                     inputMovieGenre.get(), inputMoviePoster.get(), inputMovieDesc.get()};
+                        }
                     } else {
                         chain = {inputGenreId.get(), inputGenreName.get()};
                     }
@@ -1189,7 +1222,7 @@ void CinemaUIApp::handleEvents() {
                     chain = {inputShiftActualCash.get(), inputAdminManagerPin.get()};
                     break;
                 case ActiveTab::Concessions:
-                    chain = {inputFnbImage.get(), inputFnbId.get(), inputFnbName.get(), inputFnbPrice.get(), inputFnbNote.get()};
+                    chain = {inputFnbImage.get(), inputFnbId.get(), inputFnbName.get(), inputFnbPrice.get()};
                     break;
                 case ActiveTab::Rooms:
                     chain = {inputRoomUUID.get(), inputRoomName.get(), inputRoomCapacity.get()};
@@ -1261,6 +1294,11 @@ void CinemaUIApp::handleEvents() {
                 break;
 
             case ActiveTab::Movies:
+                if (movieSubTab == 0 && movieAddMode && event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Escape) {
+                    exitMovieAddMode();
+                    break;
+                }
+
                 handleBtn(btnSubTabMovies);
                 handleBtn(btnSubTabGenres);
 
@@ -1322,7 +1360,7 @@ void CinemaUIApp::handleEvents() {
                             }
                         }
                     }
-                    if (inputMovieId) {
+                    if (inputMovieId && selectedMovieRowIdx >= 0) {
                         if (event.type == sf::Event::MouseButtonPressed) inputMovieId->handleMouseButtonPressed(event.mouseButton.button, mousePos);
                         else if (event.type == sf::Event::TextEntered) inputMovieId->handleTextEntered(event.text.unicode);
                     }
@@ -1363,16 +1401,23 @@ void CinemaUIApp::handleEvents() {
                     }
                     handleBtn(btnSelectGenre);
                     handleBtn(btnMovieCreate);
-                    handleBtn(btnMovieUpdate);
-                    handleBtn(btnMovieDelete);
-                    handleBtn(btnMovieClear);
+                    if (movieAddMode) {
+                        handleBtn(btnMovieAddClose);
+                    } else {
+                        handleBtn(btnMovieUpdate);
+                        handleBtn(btnMovieDelete);
+                        handleBtn(btnMovieClear);
+                    }
 
                     if (event.type == sf::Event::MouseMoved) {
                         if (movieAgeFilterDropdown) movieAgeFilterDropdown->handleMouseMove(mousePos);
                         if (movieFormAgeDropdown) movieFormAgeDropdown->handleMouseMove(mousePos);
                     } else if (event.type == sf::Event::MouseWheelScrolled) {
-                        if (movieAgeFilterDropdown) movieAgeFilterDropdown->handleMouseWheelScrolled(event.mouseWheelScroll.delta, mousePos);
-                        if (movieFormAgeDropdown) movieFormAgeDropdown->handleMouseWheelScrolled(event.mouseWheelScroll.delta, mousePos);
+                        bool handledDescScroll = (inputMovieDesc && inputMovieDesc->handleMouseWheelScrolled(event.mouseWheelScroll.delta, mousePos));
+                        if (!handledDescScroll) {
+                            if (movieAgeFilterDropdown) movieAgeFilterDropdown->handleMouseWheelScrolled(event.mouseWheelScroll.delta, mousePos);
+                            if (movieFormAgeDropdown) movieFormAgeDropdown->handleMouseWheelScrolled(event.mouseWheelScroll.delta, mousePos);
+                        }
                     }
 
                     if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
@@ -1468,8 +1513,12 @@ void CinemaUIApp::handleEvents() {
 
                         auto syncMovieFormByIdx = [this](int targetIdx) {
                             if (targetIdx >= 0 && targetIdx < static_cast<int>(movieList.size())) {
+                                movieAddMode = false;
                                 selectedMovieRowIdx = targetIdx;
-                                if (inputMovieId) inputMovieId->setText(movieList[targetIdx].getMaPhim());
+                                if (inputMovieId) {
+                                    inputMovieId->setEnabled(true);
+                                    inputMovieId->setText(movieList[targetIdx].getMaPhim());
+                                }
                                 if (inputMovieTitle) inputMovieTitle->setText(movieList[targetIdx].getTenPhim());
                                 if (inputMovieDuration) inputMovieDuration->setText(std::to_string(movieList[targetIdx].getThoiLuong()));
                                 if (inputMovieReleaseDate) inputMovieReleaseDate->setText(movieList[targetIdx].getNgayKhoiChieu());
@@ -1489,7 +1538,7 @@ void CinemaUIApp::handleEvents() {
                         };
 
                         // 4.1 Footer Pagination clicks
-                        float footerY = 232.f + 716.f - 42.f; // 906.f
+                        float footerY = 162.f + 786.f - 42.f; // 906.f
                         if (mousePos.y >= footerY && mousePos.y <= footerY + 32.f &&
                             mousePos.x >= leftColX + leftColW - 260.f && mousePos.x <= leftColX + leftColW - 16.f) {
                             float pageBtnEndX = leftColX + leftColW - 20.f;
@@ -1552,7 +1601,8 @@ void CinemaUIApp::handleEvents() {
                         if (showMovieSpotlight) {
                             float spotlightX = leftColX + 16.f;
                             float spotlightW = leftColW - 32.f;
-                            float spotlightY = 554.f;
+                            int visibleSpotRows = std::max(0, std::min(pageSize, totalFiltered - movieCurrentPage * pageSize));
+                            float spotlightY = 162.f + 64.f + 42.f + static_cast<float>(visibleSpotRows) * 104.f + 8.f;
                             float closeBtnW = 145.f;
                             float closeBtnH = 28.f;
                             float closeBtnX = spotlightX + spotlightW - closeBtnW - 10.f;
@@ -1574,7 +1624,7 @@ void CinemaUIApp::handleEvents() {
                         }
 
                         // 4.3 Row selection & Action Icon clicks in Movie Table (rowH = 104.f, 2 rows in Spotlight mode, 5 rows normal)
-                        float rowStartY = 232.f + 64.f + 42.f; // 338.f
+                        float rowStartY = 162.f + 64.f + 42.f; // 268.f
                         float rowH = 104.f;
                         if (mousePos.x >= leftColX + 16.f && mousePos.x <= leftColX + leftColW - 16.f &&
                             mousePos.y >= rowStartY && mousePos.y <= rowStartY + static_cast<float>(pageSize) * rowH) {
@@ -1669,14 +1719,14 @@ void CinemaUIApp::handleEvents() {
 
                         // 1. Sort Toggle button [Mã thể loại ↓↑]
                         if (mousePos.x >= leftColX + leftColW - 140.f && mousePos.x <= leftColX + leftColW - 20.f &&
-                            mousePos.y >= 246.f && mousePos.y <= 278.f) {
+                            mousePos.y >= 176.f && mousePos.y <= 208.f) {
                             genreSortAsc = !genreSortAsc;
                         }
 
                         // 2. Color Swatch Selection (5 circles under MÀU SẮC BIỂU THỊ)
                         for (int c = 0; c < 5; ++c) {
                             float cx = rightColX + 42.f + c * 40.f;
-                            float cy = 574.f;
+                            float cy = 504.f;
                             float dx = mousePos.x - cx;
                             float dy = mousePos.y - cy;
                             if (dx * dx + dy * dy <= 18.f * 18.f) {
@@ -1686,7 +1736,7 @@ void CinemaUIApp::handleEvents() {
                         }
 
                         // 3. Genre Table Row Click (filtered & sorted)
-                        float rowStartY = 232.f + 58.f + 40.f;
+                        float rowStartY = 162.f + 58.f + 40.f;
                         float rowH = 56.f;
                         if (mousePos.x >= leftColX && mousePos.x <= leftColX + leftColW &&
                             mousePos.y >= rowStartY && mousePos.y <= rowStartY + 10 * rowH) {
@@ -2006,7 +2056,6 @@ void CinemaUIApp::handleEvents() {
                 handleBtn(btnPosOpenVoucherPicker);
                 handleBtn(btnPosApplyVoucher);
                 handleBtn(btnPosCheckout);
-                handleBtn(btnPosPrintProforma);
                 handleBtn(btnPosCancel);
 
                 if (inputPosMemberPhone) {
@@ -2080,12 +2129,10 @@ void CinemaUIApp::handleEvents() {
                     }
                 }
 
-                // Keyboard shortcuts (F5 Checkout, F6 Proforma, ESC Cancel)
+                // Keyboard shortcuts (F5 Checkout, ESC Cancel)
                 if (event.type == sf::Event::KeyPressed) {
                     if (event.key.code == sf::Keyboard::F5) {
                         if (btnPosCheckout) btnPosCheckout->triggerClick();
-                    } else if (event.key.code == sf::Keyboard::F6) {
-                        if (btnPosPrintProforma) btnPosPrintProforma->triggerClick();
                     } else if (event.key.code == sf::Keyboard::Escape) {
                         if (btnPosCancel) btnPosCancel->triggerClick();
                     }
@@ -2198,6 +2245,12 @@ void CinemaUIApp::handleEvents() {
                         if (s.trangThai != "DaDat") {
                             if (mousePos.x >= s.position.x && mousePos.x <= s.position.x + s.size.x &&
                                 mousePos.y >= s.position.y && mousePos.y <= s.position.y + s.size.y) {
+                                if (!s.isSelected && currentUserRole == "Staff") {
+                                    std::string openCa;
+                                    if (!ensureStaffHasOpenShiftForPos(openCa, true)) {
+                                        break;
+                                    }
+                                }
                                 s.isSelected = !s.isSelected;
                                 if (s.isSelected) {
                                     selectedSeatCodes.push_back(s.maGhe);
@@ -2215,54 +2268,38 @@ void CinemaUIApp::handleEvents() {
                         }
                     }
 
-                    // 5. Remove seat ('×') or paginate in Card 1 (GHẾ ĐANG CHỌN)
+                    // 5. Remove seat ('×') in Card 1 (GHẾ ĐANG CHỌN)
                     float rc1Y = 74.f;
-                    int maxSeatPages = std::max(1, (static_cast<int>(selectedSeatCodes.size()) + 1) / 2);
-                    // Card 1 Pagination arrows (◀ and ▶)
-                    if (mousePos.y >= rc1Y + 5.f && mousePos.y <= rc1Y + 26.f) {
-                        if (mousePos.x >= rightStartX + rightW - 80.f && mousePos.x <= rightStartX + rightW - 60.f) {
-                            if (posSeatScrollPage > 0) posSeatScrollPage--;
-                        } else if (mousePos.x >= rightStartX + rightW - 34.f && mousePos.x <= rightStartX + rightW - 14.f) {
-                            if (posSeatScrollPage + 1 < maxSeatPages) posSeatScrollPage++;
-                        }
-                    }
+                    float seatClipY = rc1Y + 36.f;
+                    float seatClipH = 92.f;
+                    float seatRowH = 44.f;
+                    float maxSeatScroll = std::max(0.f, static_cast<float>(selectedSeatCodes.size()) * seatRowH - seatClipH);
 
-                    size_t startSeatIdx = static_cast<size_t>(posSeatScrollPage * 2);
-                    size_t endSeatIdx = std::min(startSeatIdx + 2, selectedSeatCodes.size());
-                    for (size_t i = startSeatIdx; i < endSeatIdx; ++i) {
-                        float itemY = rc1Y + 38.f + static_cast<float>(i - startSeatIdx) * 44.f;
-                        if (mousePos.x >= rightStartX + rightW - 38.f && mousePos.x <= rightStartX + rightW - 14.f &&
-                            mousePos.y >= itemY && mousePos.y <= itemY + 38.f) {
-                            std::string codeToRemove = selectedSeatCodes[i];
-                            selectedSeatCodes.erase(selectedSeatCodes.begin() + static_cast<long long>(i));
-                            for (auto& s : currentSeats) {
-                                if (s.maGhe == codeToRemove) {
-                                    s.isSelected = false;
-                                    break;
-                                }
-                            }
-                            recalculatePosTotals();
-                            break;
-                        }
-                    }
-                    if (selectedSeatCodes.size() > 2) {
-                        if (mousePos.x >= rightStartX + 70.f && mousePos.x <= rightStartX + 220.f &&
-                            mousePos.y >= rc1Y + 128.f && mousePos.y <= rc1Y + 152.f) {
-                            if (startSeatIdx < selectedSeatCodes.size()) {
-                                std::string codeToRemove = selectedSeatCodes[startSeatIdx];
-                                selectedSeatCodes.erase(selectedSeatCodes.begin() + static_cast<long long>(startSeatIdx));
+                    if (mousePos.y >= seatClipY && mousePos.y <= seatClipY + seatClipH) {
+                        float itemW = (maxSeatScroll > 0.f) ? (rightW - 36.f) : (rightW - 28.f);
+                        float xBtnLeft = rightStartX + 14.f + itemW - 26.f;
+                        float xBtnRight = rightStartX + 14.f + itemW;
+                        for (size_t i = 0; i < selectedSeatCodes.size(); ++i) {
+                            float itemY = rc1Y + 38.f + static_cast<float>(i) * seatRowH - posSeatScrollOffset;
+                            if (mousePos.x >= xBtnLeft && mousePos.x <= xBtnRight &&
+                                mousePos.y >= itemY && mousePos.y <= itemY + 38.f) {
+                                std::string codeToRemove = selectedSeatCodes[i];
+                                selectedSeatCodes.erase(selectedSeatCodes.begin() + static_cast<long long>(i));
                                 for (auto& s : currentSeats) {
                                     if (s.maGhe == codeToRemove) {
                                         s.isSelected = false;
                                         break;
                                     }
                                 }
+                                float newMaxSeat = std::max(0.f, static_cast<float>(selectedSeatCodes.size()) * seatRowH - seatClipH);
+                                if (posSeatScrollOffset > newMaxSeat) posSeatScrollOffset = newMaxSeat;
                                 recalculatePosTotals();
+                                break;
                             }
                         }
                     }
 
-                    // 6. Remove F&B item ('×') or paginate in Card 2 (F&B ĐÃ CHỌN)
+                    // 6. Remove F&B item ('×') in Card 2 (F&B ĐÃ CHỌN)
                     float rc2Y = 248.f;
                     std::vector<std::string> uniqueFnbNames;
                     for (const auto& f : posSelectedFnb) {
@@ -2270,40 +2307,22 @@ void CinemaUIApp::handleEvents() {
                             uniqueFnbNames.push_back(f.first);
                         }
                     }
-                    int maxFnbPages = std::max(1, (static_cast<int>(uniqueFnbNames.size()) + 1) / 2);
-                    // Card 2 Pagination arrows (◀ and ▶)
-                    if (mousePos.y >= rc2Y + 4.f && mousePos.y <= rc2Y + 25.f) {
-                        if (mousePos.x >= rightStartX + rightW - 80.f && mousePos.x <= rightStartX + rightW - 60.f) {
-                            if (posFnbScrollPage > 0) posFnbScrollPage--;
-                        } else if (mousePos.x >= rightStartX + rightW - 34.f && mousePos.x <= rightStartX + rightW - 14.f) {
-                            if (posFnbScrollPage + 1 < maxFnbPages) posFnbScrollPage++;
-                        }
-                    }
+                    float fnbClipY = rc2Y + 36.f;
+                    float fnbClipH = 82.f;
+                    float fnbRowH = 42.f;
+                    float fnbContentH = (uniqueFnbNames.size() == 1) ? 54.f : static_cast<float>(uniqueFnbNames.size()) * fnbRowH;
+                    float maxFnbScroll = std::max(0.f, fnbContentH - fnbClipH);
 
-                    size_t startFnbIdx = static_cast<size_t>(posFnbScrollPage * 2);
-                    size_t endFnbIdx = std::min(startFnbIdx + 2, uniqueFnbNames.size());
-                    for (size_t i = startFnbIdx; i < endFnbIdx; ++i) {
-                        float fy = rc2Y + 38.f + static_cast<float>(i - startFnbIdx) * 42.f;
-                        float boxH = (uniqueFnbNames.size() == 1) ? 54.f : 38.f;
-                        if (mousePos.x >= rightStartX + rightW - 38.f && mousePos.x <= rightStartX + rightW - 14.f &&
-                            mousePos.y >= fy && mousePos.y <= fy + boxH) {
-                            std::string targetName = uniqueFnbNames[i];
-                            // Remove one instance of targetName
-                            for (auto it = posSelectedFnb.begin(); it != posSelectedFnb.end(); ++it) {
-                                if (it->first == targetName) {
-                                    posSelectedFnb.erase(it);
-                                    break;
-                                }
-                            }
-                            recalculatePosTotals();
-                            break;
-                        }
-                    }
-                    if (uniqueFnbNames.size() > 2 && !posSelectedFnb.empty()) {
-                        if (mousePos.x >= rightStartX + 70.f && mousePos.x <= rightStartX + 220.f &&
-                            mousePos.y >= rc2Y + 116.f && mousePos.y <= rc2Y + 140.f) {
-                            if (startFnbIdx < uniqueFnbNames.size()) {
-                                std::string targetName = uniqueFnbNames[startFnbIdx];
+                    if (mousePos.y >= fnbClipY && mousePos.y <= fnbClipY + fnbClipH) {
+                        float fnbItemW = (maxFnbScroll > 0.f) ? (rightW - 36.f) : (rightW - 28.f);
+                        float xBtnLeft = rightStartX + 14.f + fnbItemW - 26.f;
+                        float xBtnRight = rightStartX + 14.f + fnbItemW;
+                        for (size_t i = 0; i < uniqueFnbNames.size(); ++i) {
+                            float fy = rc2Y + 38.f + static_cast<float>(i) * fnbRowH - posFnbScrollOffset;
+                            float boxH = (uniqueFnbNames.size() == 1) ? 54.f : 38.f;
+                            if (mousePos.x >= xBtnLeft && mousePos.x <= xBtnRight &&
+                                mousePos.y >= fy && mousePos.y <= fy + boxH) {
+                                std::string targetName = uniqueFnbNames[i];
                                 for (auto it = posSelectedFnb.begin(); it != posSelectedFnb.end(); ++it) {
                                     if (it->first == targetName) {
                                         posSelectedFnb.erase(it);
@@ -2311,6 +2330,7 @@ void CinemaUIApp::handleEvents() {
                                     }
                                 }
                                 recalculatePosTotals();
+                                break;
                             }
                         }
                     }
@@ -2635,8 +2655,6 @@ void CinemaUIApp::handleEvents() {
 
             case ActiveTab::Rooms: {
                 handleBtn(btnRoomAddNew);
-                handleBtn(btnRoomCapMinus);
-                handleBtn(btnRoomCapPlus);
                 for (auto& tb : btnRoomTechOptions) handleBtn(tb);
                 handleBtn(btnRoomCreate);
                 handleBtn(btnRoomUpdate);
@@ -3096,6 +3114,16 @@ void CinemaUIApp::handleEvents() {
             }
 
             case ActiveTab::Showtimes: {
+                if (showtimeSubTab == 1 && stTimelineCalOpen) {
+                    if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Escape) {
+                        stTimelineCalOpen = false;
+                        break;
+                    }
+                    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+                        if (handleStTimelineCalendarClick(mousePos)) break;
+                    }
+                }
+
                 handleBtn(btnStTabList);
                 handleBtn(btnStTabTimeline);
                 handleBtn(btnStTabByMovie);
@@ -3294,19 +3322,13 @@ void CinemaUIApp::handleEvents() {
                         if (showtimeTimelineDate.empty()) showtimeTimelineDate = stTodayStr();
                         if (!stDateFilterVal.empty()) showtimeTimelineDate = stDateFilterVal;
 
-                        // Date Navigator button clicks [<] and [>]
-                        float dtNavStartX = leftColX + leftColW - 190.f;
-                        if (mousePos.x >= dtNavStartX && mousePos.x <= dtNavStartX + 24.f &&
-                            mousePos.y >= ST_CARD_Y + 12.f && mousePos.y <= ST_CARD_Y + 36.f) {
-                            stDateFilterVal = "";
-                            if (stDateDropdown) stDateDropdown->setSelectedIndex(0);
-                            showtimeTimelineDate = stAddDays(showtimeTimelineDate, -1);
-                        }
-                        if (mousePos.x >= dtNavStartX + 162.f && mousePos.x <= dtNavStartX + 186.f &&
-                            mousePos.y >= ST_CARD_Y + 12.f && mousePos.y <= ST_CARD_Y + 36.f) {
-                            stDateFilterVal = "";
-                            if (stDateDropdown) stDateDropdown->setSelectedIndex(0);
-                            showtimeTimelineDate = stAddDays(showtimeTimelineDate, 1);
+                        // Calendar Date Picker trigger button click
+                        float dtBtnX = leftColX + leftColW - 176.f;
+                        float dtBtnY = ST_CARD_Y + 10.f;
+                        if (mousePos.x >= dtBtnX && mousePos.x <= dtBtnX + 156.f &&
+                            mousePos.y >= dtBtnY && mousePos.y <= dtBtnY + 28.f) {
+                            openStTimelineCalendar();
+                            break;
                         }
 
                         // Timeline click detection across all 8 rooms
@@ -3369,19 +3391,32 @@ void CinemaUIApp::handleEvents() {
                                 mousePos.y >= addBtnY && mousePos.y <= addBtnY + addBtnH) {
                                 selectedShowtimeRowIdx = -1;
                                 stFormMovieIdx = m;
+                                stFormRoomIdx = -1;
+                                if (stRoomFormDropdown) stRoomFormDropdown->setSelectedIndex(-1);
                                 if (inputStTime) inputStTime->setText("");
                                 if (inputStDate) inputStDate->setText("");
+                                stLastValidMinutes = -1;
                                 refreshFormMovieDropdownForDate();
-                                int mappedDropIdx = 0;
+                                int mappedDropIdx = -1;
                                 for (size_t fi = 0; fi < stFilteredMovieIndices.size(); ++fi) {
                                     if (stFilteredMovieIndices[fi] == m) {
                                         mappedDropIdx = static_cast<int>(fi);
                                         break;
                                     }
                                 }
-                                if (stMovieDropdown) stMovieDropdown->setSelectedIndex(mappedDropIdx);
+                                if (mappedDropIdx < 0 && m >= 0 && m < static_cast<int>(movieList.size())) {
+                                    stFilteredMovieIndices.push_back(m);
+                                    std::vector<std::string> opts;
+                                    for (int idxM : stFilteredMovieIndices) {
+                                        const auto& mv = movieList[idxM];
+                                        opts.push_back(mv.getTenPhim() + " (" + std::to_string(mv.getThoiLuong()) + " phút)");
+                                    }
+                                    mappedDropIdx = static_cast<int>(stFilteredMovieIndices.size()) - 1;
+                                    if (stMovieDropdown) stMovieDropdown->setOptions(opts, mappedDropIdx);
+                                } else if (stMovieDropdown) {
+                                    stMovieDropdown->setSelectedIndex(mappedDropIdx);
+                                }
                                 stFormMovieIdx = m;
-                                stLastValidMinutes = -1;
                                 break;
                             }
 
@@ -3441,7 +3476,6 @@ void CinemaUIApp::handleEvents() {
             case ActiveTab::Concessions:
                 handleBtn(btnFnbTabAll);
                 handleBtn(btnFnbTabCombo);
-                handleBtn(btnFnbExport);
                 handleBtn(btnFnbQuickAdd);
                 handleBtn(btnFnbCreate);
                 handleBtn(btnFnbDelete);
@@ -3479,10 +3513,6 @@ void CinemaUIApp::handleEvents() {
                     if (event.type == sf::Event::MouseButtonPressed) inputFnbPrice->handleMouseButtonPressed(event.mouseButton.button, mousePos);
                     else if (event.type == sf::Event::TextEntered) inputFnbPrice->handleTextEntered(event.text.unicode);
                 }
-                if (inputFnbNote) {
-                    if (event.type == sf::Event::MouseButtonPressed) inputFnbNote->handleMouseButtonPressed(event.mouseButton.button, mousePos);
-                    else if (event.type == sf::Event::TextEntered) inputFnbNote->handleTextEntered(event.text.unicode);
-                }
                 if (inputFnbImage) {
                     if (event.type == sf::Event::MouseButtonPressed) inputFnbImage->handleMouseButtonPressed(event.mouseButton.button, mousePos);
                     else if (event.type == sf::Event::TextEntered) inputFnbImage->handleTextEntered(event.text.unicode);
@@ -3498,13 +3528,13 @@ void CinemaUIApp::handleEvents() {
 
                     // 1. Sort toggle button [Mã sản phẩm ↓] on Left Card Header
                     if (mousePos.x >= leftColX + leftColW - 144.f && mousePos.x <= leftColX + leftColW - 22.f &&
-                        mousePos.y >= 106.f && mousePos.y <= 138.f) {
+                        mousePos.y >= 178.f && mousePos.y <= 208.f) {
                         fnbSortAsc = !fnbSortAsc;
                     }
 
                     // 2. Service Type Segmented Toggle [Món lẻ | Combo gói] on Right Card
                     if (mousePos.x >= gInputX + 220.f && mousePos.x <= gInputX + 438.f &&
-                        mousePos.y >= 318.f && mousePos.y <= 360.f) {
+                        mousePos.y >= 400.f && mousePos.y <= 442.f) {
                         float halfSeg = 218.f / 2.f;
                         if (mousePos.x < gInputX + 220.f + halfSeg) {
                             if (fnbFormLoai == "Combo") fnbFormLoai = "Bap";
@@ -3516,45 +3546,46 @@ void CinemaUIApp::handleEvents() {
                     // 2b. Combo Recipe items interactions (Only active when fnbFormLoai == "Combo")
                     if (fnbFormLoai == "Combo") {
                         auto rIdxs = getRetailFnbIndices();
+                        float boxY = 544.f;
                         // Item 1: Stepper [-] & [+] and Name Change
                         if (mousePos.x >= gInputX + gInputW - 76.f && mousePos.x <= gInputX + gInputW - 50.f &&
-                            mousePos.y >= 505.f && mousePos.y <= 533.f) {
+                            mousePos.y >= boxY + 43.f && mousePos.y <= boxY + 71.f) {
                             if (comboItem1Qty > 1) comboItem1Qty--;
                         }
                         else if (mousePos.x >= gInputX + gInputW - 22.f && mousePos.x <= gInputX + gInputW + 4.f &&
-                                 mousePos.y >= 505.f && mousePos.y <= 533.f) {
+                                 mousePos.y >= boxY + 43.f && mousePos.y <= boxY + 71.f) {
                             comboItem1Qty++;
                         }
                         else if (mousePos.x >= gInputX + 14.f && mousePos.x <= gInputX + gInputW - 140.f &&
-                                 mousePos.y >= 500.f && mousePos.y <= 538.f) {
+                                 mousePos.y >= boxY + 38.f && mousePos.y <= boxY + 76.f) {
                             if (!rIdxs.empty()) comboItem1Idx = (comboItem1Idx + 1) % rIdxs.size();
                         }
 
                         // Item 2: Stepper [-] & [+] and Name Change
                         if (mousePos.x >= gInputX + gInputW - 76.f && mousePos.x <= gInputX + gInputW - 50.f &&
-                            mousePos.y >= 547.f && mousePos.y <= 575.f) {
+                            mousePos.y >= boxY + 85.f && mousePos.y <= boxY + 113.f) {
                             if (comboItem2Qty > 1) comboItem2Qty--;
                         }
                         else if (mousePos.x >= gInputX + gInputW - 22.f && mousePos.x <= gInputX + gInputW + 4.f &&
-                                 mousePos.y >= 547.f && mousePos.y <= 575.f) {
+                                 mousePos.y >= boxY + 85.f && mousePos.y <= boxY + 113.f) {
                             comboItem2Qty++;
                         }
                         else if (mousePos.x >= gInputX + 14.f && mousePos.x <= gInputX + gInputW - 140.f &&
-                                 mousePos.y >= 542.f && mousePos.y <= 580.f) {
+                                 mousePos.y >= boxY + 80.f && mousePos.y <= boxY + 118.f) {
                             if (!rIdxs.empty()) comboItem2Idx = (comboItem2Idx + 1) % rIdxs.size();
                         }
                     }
 
                     // 3. Business Status Toggle Box [Đang bán / Ngừng bán] on Right Card
-                    float stY = (fnbFormLoai == "Combo") ? 656.f : (462.f + 24.f);
+                    float stY = (fnbFormLoai == "Combo") ? (716.f + 24.f) : (550.f + 24.f);
                     if (mousePos.x >= gInputX + 224.f && mousePos.x <= gInputX + 438.f &&
                         mousePos.y >= stY && mousePos.y <= stY + 42.f) {
                         fnbFormActive = !fnbFormActive;
                     }
 
                     // 4. Table Row Selection & Direct Status Pill Toggle
-                    float rowStartY = 92.f + 58.f + 42.f;
-                    float rowH = 82.f;
+                    float rowStartY = 164.f + 54.f + 40.f;
+                    float rowH = 78.f;
                     if (mousePos.x >= leftColX && mousePos.x <= leftColX + leftColW &&
                         mousePos.y >= rowStartY && mousePos.y <= rowStartY + 8.f * rowH) {
                         int clickedVisRow = static_cast<int>((mousePos.y - rowStartY) / rowH);
@@ -4038,8 +4069,23 @@ void CinemaUIApp::handleEvents() {
                         // Click on Status Pill -> toggle lock (centered at leftColX + 682, w = 114, h = 30)
                         if (mousePos.x >= leftColX + 625.f && mousePos.x <= leftColX + 739.f &&
                             mousePos.y >= ry + rowH * 0.5f - 15.f && mousePos.y <= ry + rowH * 0.5f + 15.f) {
-                            std::string curSt = staffUserList[actualIdx].trangThaiTaiKhoan;
-                            staffUserList[actualIdx].trangThaiTaiKhoan = (curSt == "KichHoat" || curSt == "HoatDong") ? "BiKhoa" : "HoatDong";
+                            auto& st = staffUserList[actualIdx];
+                            bool isCurrentlyLocked = (st.trangThaiTaiKhoan == "BiKhoa" || st.trangThaiTaiKhoan == "Bị khóa" || st.trangThaiTaiKhoan == "Khoa");
+                            if (!isCurrentlyLocked && ((!currentUserId.empty() && st.maNguoiDung == currentUserId) || (!currentUserName.empty() && st.taiKhoan == currentUserName))) {
+                                if (confirmPopup) confirmPopup->show("KHÔNG THỂ KHÓA", "Không thể khóa tài khoản đang đăng nhập trong phiên làm việc hiện tại!", ButtonStyle::Danger, "Đóng", "");
+                                break;
+                            }
+                            if (!isCurrentlyLocked && st.vaiTro == "Admin") {
+                                int activeAdminCount = 0;
+                                for (const auto& u : staffUserList) {
+                                    if (u.vaiTro == "Admin" && u.trangThaiTaiKhoan != "BiKhoa" && u.trangThaiTaiKhoan != "Bị khóa" && u.trangThaiTaiKhoan != "Khoa") activeAdminCount++;
+                                }
+                                if (activeAdminCount <= 1) {
+                                    if (confirmPopup) confirmPopup->show("KHÔNG THỂ KHÓA", "Không thể khóa Admin này vì hệ thống bắt buộc phải có ít nhất một Quản trị viên đang hoạt động!", ButtonStyle::Danger, "Đóng", "");
+                                    break;
+                                }
+                            }
+                            st.trangThaiTaiKhoan = isCurrentlyLocked ? "HoatDong" : "BiKhoa";
                             saveStaffUsersToDatabase();
                             syncAccountSelectionToForm(actualIdx);
                             break;

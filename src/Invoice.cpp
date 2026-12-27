@@ -129,6 +129,10 @@ void hienThiKetQuaDoanhThu(const vector<Invoice>& invoices,
 Invoice::Invoice() {
     this->tongTien = 0.0;
     this->trangThaiThanhToan = "ChuaTra";
+    this->tienGiamVoucher = 0.0;
+    this->tienGoc = 0.0;
+    this->soDiemQuyDoi = 0;
+    this->tienGiamDiem = 0.0;
 }
 
 Invoice::Invoice(string maHD, string maKH, string maNV, string thoiGian, double tongT, string hinhThuc, string maGD, string trangThai) {
@@ -140,6 +144,30 @@ Invoice::Invoice(string maHD, string maKH, string maNV, string thoiGian, double 
     this->hinhThucThanhToan = hinhThuc;
     this->maGiaoDich = maGD;
     this->trangThaiThanhToan = trangThai;
+    this->maKhuyenMai = "";
+    this->tienGiamVoucher = 0.0;
+    this->maCa = "";
+    this->tienGoc = 0.0;
+    this->soDiemQuyDoi = 0;
+    this->tienGiamDiem = 0.0;
+}
+
+Invoice::Invoice(string maHD, string maKH, string maNV, string thoiGian, double tongT, string hinhThuc, string maGD, string trangThai,
+                 const string& maKM, double tienGiam, const string& maCaTruc) {
+    this->maHoaDon = maHD;
+    this->maKhachHang = maKH;
+    this->maNhanVien = maNV;
+    this->thoiGianLap = DateFormat::normalizeDateTime(thoiGian);
+    this->tongTien = tongT;
+    this->hinhThucThanhToan = hinhThuc;
+    this->maGiaoDich = maGD;
+    this->trangThaiThanhToan = trangThai;
+    this->maKhuyenMai = maKM;
+    this->tienGiamVoucher = tienGiam;
+    this->maCa = maCaTruc;
+    this->tienGoc = 0.0;
+    this->soDiemQuyDoi = 0;
+    this->tienGiamDiem = 0.0;
 }
 
 string Invoice::getMaHoaDon() const { return maHoaDon; }
@@ -150,6 +178,12 @@ double Invoice::getTongTien() const { return tongTien; }
 string Invoice::getHinhThucThanhToan() const { return hinhThucThanhToan; }
 string Invoice::getMaGiaoDich() const { return maGiaoDich; }
 string Invoice::getTrangThaiThanhToan() const { return trangThaiThanhToan; }
+string Invoice::getMaKhuyenMai() const { return maKhuyenMai; }
+double Invoice::getTienGiamVoucher() const { return tienGiamVoucher; }
+string Invoice::getMaCa() const { return maCa; }
+double Invoice::getTienGoc() const { return tienGoc; }
+int Invoice::getSoDiemQuyDoi() const { return soDiemQuyDoi; }
+double Invoice::getTienGiamDiem() const { return tienGiamDiem; }
 const vector<InvoiceFBItem>& Invoice::getChiTietFB() const { return chiTietFB; }
 
 void Invoice::themChiTietFB(const InvoiceFBItem& item) {
@@ -160,18 +194,25 @@ void Invoice::setTrangThaiThanhToan(const string& trangThai) {
     trangThaiThanhToan = trangThai;
 }
 
+void Invoice::setFinancialSnapshot(double goc, int diemQuyDoi, double giamDiem) {
+    tienGoc = goc;
+    soDiemQuyDoi = diemQuyDoi;
+    tienGiamDiem = giamDiem;
+}
+
 string Invoice::toCSV() const {
     stringstream ss;
     ss << maHoaDon << "," << maKhachHang << "," << maNhanVien << ","
        << DateFormat::normalizeDateTime(thoiGianLap) << ","
        << fixed << setprecision(0) << tongTien << "," << hinhThucThanhToan << ","
-       << maGiaoDich << "," << trangThaiThanhToan;
+       << maGiaoDich << "," << trangThaiThanhToan << "," << maCa << ","
+       << maKhuyenMai << "," << fixed << setprecision(0) << tienGiamVoucher;
     return ss.str();
 }
 
 Invoice Invoice::fromCSV(const string& line) {
     stringstream ss(line);
-    string maHD, maKH, maNV, thoiGian, strTongTien, hinhThuc, maGD, trangThai;
+    string maHD, maKH, maNV, thoiGian, strTongTien, hinhThuc, maGD, trangThai, maCaTruc, maKM, strTienGiam;
 
     getline(ss, maHD, ',');
     getline(ss, maKH, ',');
@@ -181,6 +222,9 @@ Invoice Invoice::fromCSV(const string& line) {
     getline(ss, hinhThuc, ',');
     getline(ss, maGD, ',');
     getline(ss, trangThai, ',');
+    getline(ss, maCaTruc, ',');
+    getline(ss, maKM, ',');
+    getline(ss, strTienGiam, ',');
 
     double tongT = 0.0;
     if (!strTongTien.empty()) {
@@ -188,7 +232,12 @@ Invoice Invoice::fromCSV(const string& line) {
         ssTien >> tongT;
     }
 
-    return Invoice(maHD, maKH, maNV, thoiGian, tongT, hinhThuc, maGD, trangThai);
+    double tienGiam = 0.0;
+    if (!strTienGiam.empty()) {
+        stringstream ssGiam(strTienGiam);
+        ssGiam >> tienGiam;
+    }
+    return Invoice(maHD, maKH, maNV, thoiGian, tongT, hinhThuc, maGD, trangThai, maKM, tienGiam, maCaTruc);
 }
 
 void Invoice::hienThi() const {
@@ -226,6 +275,7 @@ bool InvoiceManager::taoHoaDonMoi(Database& db, const string& maNV, const string
     const double tongTienVe = tongTienHang - tongTienFB;
 
     string maCodeVoucher;
+    string maKhuyenMaiApDung;
     cout << "Nhap ma voucher khuyen mai (Bam Enter de bo qua): ";
     cin.ignore(numeric_limits<streamsize>::max(), '\n');
     getline(cin, maCodeVoucher);
@@ -258,6 +308,9 @@ bool InvoiceManager::taoHoaDonMoi(Database& db, const string& maNV, const string
                     } else {
                         soTienGiamGia = giam;
                     }
+                    const double gioiHanVoucherVe = std::max(0.0, tongTienVe * 0.10);
+                    if (soTienGiamGia > gioiHanVoucherVe) soTienGiamGia = gioiHanVoucherVe;
+                    maKhuyenMaiApDung = dsKM[i].getMaKhuyenMai();
                     cout << "-> Ap dung voucher [" << dsKM[i].getTenKhuyenMai() << "] thanh cong! Giam: " << (int)soTienGiamGia << " VND\n";
                 } else {
                     cout << "-> [Canh bao]: Ma khuyen mai khong ap dung cho phim nay!\n";
@@ -270,9 +323,32 @@ bool InvoiceManager::taoHoaDonMoi(Database& db, const string& maNV, const string
     double tongThanhToan = tongTienSauDoiDiem - soTienGiamGia;
     if (tongThanhToan < 0) tongThanhToan = 0;
 
-    stringstream ssHD;
-    ssHD << "HD_" << (danhSachHoaDon.size() + 1);
-    string maHD = ssHD.str();
+    int maxHdNum = 0;
+    for (size_t i = 0; i < danhSachHoaDon.size(); ++i) {
+        const string& existingId = danhSachHoaDon[i].getMaHoaDon();
+        if (existingId.size() > 2 && existingId[0] == 'H' && existingId[1] == 'D') {
+            bool allDigits = true;
+            for (size_t k = 2; k < existingId.size(); ++k) {
+                if (existingId[k] < '0' || existingId[k] > '9') { allDigits = false; break; }
+            }
+            if (allDigits) {
+                int v = atoi(existingId.substr(2).c_str());
+                if (v > maxHdNum) maxHdNum = v;
+            }
+        }
+    }
+    int nextHdNum = maxHdNum + 1;
+    string maHD;
+    while (true) {
+        stringstream ssHD;
+        ssHD << "HD" << (nextHdNum < 10 ? "0" : "") << nextHdNum++;
+        string cand = ssHD.str();
+        bool dup = false;
+        for (size_t i = 0; i < danhSachHoaDon.size(); ++i) {
+            if (danhSachHoaDon[i].getMaHoaDon() == cand) { dup = true; break; }
+        }
+        if (!dup) { maHD = cand; break; }
+    }
 
     const time_t now = time(0);
     const tm* localTime = localtime(&now);
@@ -377,7 +453,8 @@ bool InvoiceManager::taoHoaDonMoi(Database& db, const string& maNV, const string
         return false;
     }
 
-    Invoice newInvoice(maHD, maKH, maNV, thoiGianLap, tongThanhToan, hinhThuc, maGD, "DaTra");
+    Invoice newInvoice(maHD, maKH, maNV, thoiGianLap, tongThanhToan, hinhThuc, maGD, "DaTra",
+                       maKhuyenMaiApDung, soTienGiamGia, "");
 
     for (size_t i = 0; i < dsFB.size(); ++i) {
         InvoiceFBItem itemNho = dsFB[i];

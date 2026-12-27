@@ -1,11 +1,112 @@
 #include "../../include/UI/CinemaUIApp.h"
+#include "../../include/UI/CinemaUIApp_ShowtimeHelpers.h"
 #include "../../include/ActivityLog.h"
+#include "../../include/DateFormat.h"
 #include <sqlite3.h>
 #include <fstream>
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 
 namespace UI {
+
+static std::string generateNextRoomId(const std::vector<Room>& rooms) {
+    int maxNum = 0;
+    for (const auto& rm : rooms) {
+        std::string m = rm.getMaPhong();
+        if (m.size() >= 2 && (m[0] == 'R' || m[0] == 'r')) {
+            bool allDigits = true;
+            for (size_t i = 1; i < m.size(); ++i) {
+                if (!std::isdigit(static_cast<unsigned char>(m[i]))) {
+                    allDigits = false;
+                    break;
+                }
+            }
+            if (allDigits) {
+                try {
+                    int num = std::stoi(m.substr(1));
+                    if (num > maxNum) maxNum = num;
+                } catch (...) {}
+            }
+        }
+    }
+    int candidate = maxNum + 1;
+    while (true) {
+        char idBuf[16];
+        snprintf(idBuf, sizeof(idBuf), "R%02d", candidate);
+        std::string candId(idBuf);
+        bool exists = false;
+        for (const auto& rm : rooms) {
+            std::string existing = rm.getMaPhong();
+            std::string exUp = existing;
+            std::transform(exUp.begin(), exUp.end(), exUp.begin(), ::toupper);
+            if (exUp == candId) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) return candId;
+        candidate++;
+    }
+}
+
+static bool hasOngoingShowtimeInRoom(
+    const std::string& roomId,
+    const std::vector<Showtime>& showtimes,
+    const std::vector<Movie>& movies,
+    std::string& outOngoingDetail
+) {
+    std::time_t now = std::time(nullptr);
+    std::tm* lt = std::localtime(&now);
+    if (!lt) return false;
+
+    char todayBuf[16];
+    snprintf(todayBuf, sizeof(todayBuf), "%02d/%02d/%04d", lt->tm_mday, lt->tm_mon + 1, lt->tm_year + 1900);
+    long long todayAbs = 0;
+    if (!stDateToAbsDays(todayBuf, todayAbs)) return false;
+    long long nowTotalMins = todayAbs * 1440LL + static_cast<long long>(lt->tm_hour) * 60LL + static_cast<long long>(lt->tm_min);
+
+    for (const auto& st : showtimes) {
+        if (st.getMaPhong() != roomId) continue;
+
+        long long stAbs = 0;
+        if (!stDateToAbsDays(st.getNgayChieu(), stAbs)) continue;
+
+        int startM = 0;
+        if (!stParseTimeToMinutes(st.getGioBatDau(), startM)) continue;
+
+        int endM = 0;
+        bool hasEnd = stParseTimeToMinutes(st.getGioKetThuc(), endM);
+        if (!hasEnd) {
+            int dur = 120;
+            for (const auto& mv : movies) {
+                if (mv.getMaPhim() == st.getMaPhim() && mv.getThoiLuong() > 0) {
+                    dur = mv.getThoiLuong();
+                    break;
+                }
+            }
+            endM = startM + dur;
+        } else if (endM <= startM) {
+            endM += 1440;
+        }
+
+        long long stStartTotal = stAbs * 1440LL + static_cast<long long>(startM);
+        long long stEndTotal = stAbs * 1440LL + static_cast<long long>(endM);
+
+        if (nowTotalMins >= stStartTotal && nowTotalMins <= stEndTotal) {
+            std::string movieName = st.getMaPhim();
+            for (const auto& mv : movies) {
+                if (mv.getMaPhim() == st.getMaPhim()) {
+                    movieName = mv.getTenPhim();
+                    break;
+                }
+            }
+            outOngoingDetail = st.getMaSuatChieu() + " - " + movieName + " (" + st.getGioBatDau() + " - " + st.getGioKetThuc() + ")";
+            return true;
+        }
+    }
+    return false;
+}
 void CinemaUIApp::syncRoomSelectionToForm(int idx) {
     if (idx < 0 || idx >= static_cast<int>(roomList.size())) return;
     selectedRoomRowIdx = idx;
@@ -116,7 +217,7 @@ void CinemaUIApp::setupRoomsView() {
 
     btnRoomAddNew = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "+ Thêm Phòng Mới",
-        sf::Vector2f(rightColX + rightColW - 174.f, 55.f),
+        sf::Vector2f(rightColX + rightColW - 176.f, 55.f),
         sf::Vector2f(158.f, 38.f),
         ButtonStyle::Primary,
         8.f
@@ -125,25 +226,14 @@ void CinemaUIApp::setupRoomsView() {
     btnRoomAddNew->setCustomColors(sf::Color(2, 132, 199), sf::Color(3, 105, 161), sf::Color(7, 89, 133), sf::Color(203, 213, 225));
     btnRoomAddNew->setOnClick([this]() {
         selectedRoomRowIdx = -1;
-        int maxNum = 0;
-        for (const auto& rm : roomList) {
-            std::string m = rm.getMaPhong();
-            int num = 0;
-            if (sscanf(m.c_str(), "R%d", &num) >= 1) {
-                if (num > maxNum) maxNum = num;
-            }
-        }
-        char idBuf[16];
-        snprintf(idBuf, sizeof(idBuf), "R%02d", maxNum + 1);
-        if (inputRoomUUID) inputRoomUUID->setText(idBuf);
+        std::string nextId = generateNextRoomId(roomList);
+        if (inputRoomUUID) inputRoomUUID->setText(nextId);
         if (inputRoomName) {
-            char nameBuf[48];
-            snprintf(nameBuf, sizeof(nameBuf), "Phòng %d - Standard", static_cast<int>(roomList.size()) + 1);
-            inputRoomName->setText(nameBuf);
+            inputRoomName->setText("");
             inputRoomName->setFocused(true);
         }
-        roomFormCapacity = 100;
-        if (inputRoomCapacity) inputRoomCapacity->setText("100");
+        roomFormCapacity = 0;
+        if (inputRoomCapacity) inputRoomCapacity->setText("");
         roomFormTechIdx = 0;
         roomFormStatusIdx = 0;
         if (roomStatusDropdown) roomStatusDropdown->setSelectedIndex(0);
@@ -197,10 +287,10 @@ void CinemaUIApp::setupRoomsView() {
     inputRoomName->setCornerRadius(8.f);
     inputRoomName->setTextInset(14.f);
 
-    // Capacity editable input + stepper buttons
+    // Capacity editable input (full width, without +/- stepper buttons)
     inputRoomCapacity = std::unique_ptr<UIInputBox>(new UIInputBox(
         sf::Vector2f(formX, 340.f),
-        sf::Vector2f(formW - 96.f, 44.f),
+        sf::Vector2f(formW, 44.f),
         "Nhập số ghế...",
         Theme::scaleFont(14)
     ));
@@ -208,55 +298,8 @@ void CinemaUIApp::setupRoomsView() {
     inputRoomCapacity->setCornerRadius(8.f);
     inputRoomCapacity->setTextInset(14.f);
 
-    btnRoomCapMinus = std::unique_ptr<RoundRectButton>(new RoundRectButton(
-        "-",
-        sf::Vector2f(formX + formW - 88.f, 340.f),
-        sf::Vector2f(42.f, 44.f),
-        ButtonStyle::Ghost,
-        8.f
-    ));
-    btnRoomCapMinus->setFontSize(Theme::scaleFont(17));
-    btnRoomCapMinus->setCustomColors(sf::Color(248, 250, 252), sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(241, 245, 249));
-    btnRoomCapMinus->setOutline(1.f, sf::Color(203, 213, 225));
-    btnRoomCapMinus->setTextColor(sf::Color(51, 65, 85));
-    btnRoomCapMinus->setOnClick([this]() {
-        if (inputRoomCapacity) {
-            int parsed = 0;
-            if (sscanf(inputRoomCapacity->getText().c_str(), "%d", &parsed) == 1 && parsed > 0) {
-                roomFormCapacity = parsed;
-            }
-        }
-        if (roomFormCapacity > 4) {
-            int step = (roomFormCapacity <= 24) ? 2 : 4;
-            roomFormCapacity = std::max(4, roomFormCapacity - step);
-            if (inputRoomCapacity) inputRoomCapacity->setText(std::to_string(roomFormCapacity));
-        }
-    });
-
-    btnRoomCapPlus = std::unique_ptr<RoundRectButton>(new RoundRectButton(
-        "+",
-        sf::Vector2f(formX + formW - 42.f, 340.f),
-        sf::Vector2f(42.f, 44.f),
-        ButtonStyle::Ghost,
-        8.f
-    ));
-    btnRoomCapPlus->setFontSize(Theme::scaleFont(17));
-    btnRoomCapPlus->setCustomColors(sf::Color(248, 250, 252), sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(241, 245, 249));
-    btnRoomCapPlus->setOutline(1.f, sf::Color(203, 213, 225));
-    btnRoomCapPlus->setTextColor(sf::Color(51, 65, 85));
-    btnRoomCapPlus->setOnClick([this]() {
-        if (inputRoomCapacity) {
-            int parsed = 0;
-            if (sscanf(inputRoomCapacity->getText().c_str(), "%d", &parsed) == 1 && parsed > 0) {
-                roomFormCapacity = parsed;
-            }
-        }
-        if (roomFormCapacity < 300) {
-            int step = (roomFormCapacity < 24) ? 2 : 4;
-            roomFormCapacity = std::min(300, roomFormCapacity + step);
-            if (inputRoomCapacity) inputRoomCapacity->setText(std::to_string(roomFormCapacity));
-        }
-    });
+    btnRoomCapMinus.reset();
+    btnRoomCapPlus.reset();
 
     // 5 Technology Options (Tall rectangular cards: circle on top, label on bottom)
     btnRoomTechOptions.clear();
@@ -275,14 +318,6 @@ void CinemaUIApp::setupRoomsView() {
         int tIdx = static_cast<int>(t);
         tb->setOnClick([this, tIdx]() {
             roomFormTechIdx = tIdx;
-            if (selectedRoomRowIdx < 0) {
-                if (tIdx == 4) roomFormCapacity = 12;
-                else if (tIdx == 3) roomFormCapacity = 60;
-                else if (tIdx == 2) roomFormCapacity = 60;
-                else if (tIdx == 1) roomFormCapacity = 80;
-                else roomFormCapacity = 120;
-                if (inputRoomCapacity) inputRoomCapacity->setText(std::to_string(roomFormCapacity));
-            }
         });
         btnRoomTechOptions.push_back(std::move(tb));
     }
@@ -313,6 +348,10 @@ void CinemaUIApp::setupRoomsView() {
     btnRoomCreate->setFontSize(Theme::scaleFont(14));
     btnRoomCreate->setCustomColors(sf::Color(5, 150, 105), sf::Color(4, 120, 87), sf::Color(6, 95, 70), sf::Color(203, 213, 225));
     btnRoomCreate->setOnClick([this]() {
+        if (selectedRoomRowIdx >= 0) {
+            if (btnRoomAddNew) btnRoomAddNew->triggerClick();
+            return;
+        }
         std::string name = inputRoomName ? inputRoomName->getText() : "";
         size_t s = name.find_first_not_of(" \t\r\n");
         size_t e = name.find_last_not_of(" \t\r\n");
@@ -322,24 +361,15 @@ void CinemaUIApp::setupRoomsView() {
         }
         name = name.substr(s, e - s + 1);
 
-        if (inputRoomCapacity) {
-            int parsed = 0;
-            if (sscanf(inputRoomCapacity->getText().c_str(), "%d", &parsed) == 1 && parsed > 0) {
-                roomFormCapacity = std::clamp(parsed, 4, 500);
-            }
+        std::string capRaw = inputRoomCapacity ? inputRoomCapacity->getText() : "";
+        int parsedCap = 0;
+        if (capRaw.empty() || sscanf(capRaw.c_str(), "%d", &parsedCap) != 1 || parsedCap < 4 || parsedCap > 500) {
+            if (confirmPopup) confirmPopup->show("Thông báo", "Vui lòng nhập sức chứa hợp lệ (từ 4 đến 500 ghế)!", ButtonStyle::Primary, "Đóng", "Hủy");
+            return;
         }
+        roomFormCapacity = parsedCap;
 
-        int maxNum = 0;
-        for (const auto& rm : roomList) {
-            std::string m = rm.getMaPhong();
-            int num = 0;
-            if (sscanf(m.c_str(), "R%d", &num) >= 1 || sscanf(m.c_str(), "ROOM%d", &num) >= 1) {
-                if (num > maxNum) maxNum = num;
-            }
-        }
-        char idBuf[16];
-        snprintf(idBuf, sizeof(idBuf), "R%02d", maxNum + 1);
-        std::string newId = idBuf;
+        std::string newId = generateNextRoomId(roomList);
 
         std::string techArr[5] = {"Standard", "VIP", "IMAX", "4DX", "10D VR"};
         std::string tech = (roomFormTechIdx >= 0 && roomFormTechIdx < 5) ? techArr[roomFormTechIdx] : "Standard";
@@ -398,6 +428,22 @@ void CinemaUIApp::setupRoomsView() {
         std::string rId = roomList[selectedRoomRowIdx].getMaPhong();
         int oldCap = roomList[selectedRoomRowIdx].getSucChua();
         std::string oldTech = roomList[selectedRoomRowIdx].getLoaiPhong();
+
+        if (statusStr == "TamNgung") {
+            std::string ongoingDetail;
+            if (hasOngoingShowtimeInRoom(rId, showtimeList, movieList, ongoingDetail)) {
+                if (confirmPopup) {
+                    confirmPopup->show(
+                        "KHÔNG THỂ ĐÓNG PHÒNG",
+                        "Phòng '" + name + "' (" + rId + ") đang có suất chiếu diễn ra:\n" + ongoingDetail + "\n\nKhông thể tạm ngưng/đóng phòng trong thời gian suất chiếu đang diễn ra.",
+                        ButtonStyle::Danger,
+                        "Đã hiểu",
+                        ""
+                    );
+                }
+                return;
+            }
+        }
 
         roomList[selectedRoomRowIdx].setTenPhong(name);
         roomList[selectedRoomRowIdx].setLoaiPhong(tech);
@@ -621,11 +667,12 @@ void CinemaUIApp::renderRoomsView() {
     cArmR.setFillColor(sf::Color(224, 242, 254));
     window.draw(cArmR);
 
-    // Title: QUẢN LÝ PHÒNG CHIẾU (Segoe UI via Theme::FontPrimary + toSfString)
+    // Title: QUẢN LÝ PHÒNG CHIẾU (vertically centered with icon & action button)
     sf::Text mainTitle(toSfString("QUẢN LÝ PHÒNG CHIẾU"), Theme::FontPrimary, Theme::scaleFont(21));
     mainTitle.setStyle(sf::Text::Bold);
     mainTitle.setFillColor(sf::Color(15, 23, 42));
-    mainTitle.setPosition(leftColX + 76.f, titleCardY + 12.f);
+    sf::FloatRect mtB = mainTitle.getLocalBounds();
+    mainTitle.setPosition(leftColX + 76.f, std::round(titleCardY + (titleCardH - mtB.height) * 0.5f - mtB.top));
     window.draw(mainTitle);
 
     // Header Action Buttons
@@ -1048,15 +1095,18 @@ void CinemaUIApp::renderRoomsView() {
     editTitle.setPosition(formX, 168.f);
     window.draw(editTitle);
 
-    // Badge showing selected room ("Phòng #1", "Phòng #5", or "Tạo mới")
-    std::string numBadgeStr = (selectedRoomRowIdx >= 0) ? ("Phòng #" + std::to_string(selectedRoomRowIdx + 1)) : "Tạo mới";
-    float nbW = 86.f;
+    // Badge showing selected room ("Phòng #1", "Phòng #5", or "Tạo mới: R09")
+    std::string pendingRoomCode = (inputRoomUUID && !inputRoomUUID->getText().empty()) ? inputRoomUUID->getText() : generateNextRoomId(roomList);
+    std::string numBadgeStr = (selectedRoomRowIdx >= 0) ? ("Phòng #" + std::to_string(selectedRoomRowIdx + 1)) : ("Mới: " + pendingRoomCode);
+    float nbW = (selectedRoomRowIdx >= 0) ? 86.f : 96.f;
     float nbX = formX + formW - nbW;
     RoundedRectRenderer::render(window, sf::Vector2f(nbX, 156.f), sf::Vector2f(nbW, 28.f), 8.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
     sf::Text nbTxt(toSfString(numBadgeStr), Theme::FontPrimary, Theme::scaleFont(12));
     nbTxt.setStyle(sf::Text::Bold);
     nbTxt.setFillColor(sf::Color(2, 132, 199));
-    nbTxt.setPosition(std::round(nbX + (nbW - nbTxt.getLocalBounds().width) / 2.f), 162.f);
+    sf::FloatRect nbBounds = nbTxt.getLocalBounds();
+    nbTxt.setPosition(std::round(nbX + (nbW - nbBounds.width) * 0.5f - nbBounds.left),
+                      std::round(156.f + (28.f - nbBounds.height) * 0.5f - nbBounds.top));
     window.draw(nbTxt);
 
     // Header separator line (y = 204.f)
@@ -1108,8 +1158,6 @@ void CinemaUIApp::renderRoomsView() {
     if (inputRoomCapacity) {
         inputRoomCapacity->draw(window);
     }
-    if (btnRoomCapMinus) btnRoomCapMinus->draw(window);
-    if (btnRoomCapPlus) btnRoomCapPlus->draw(window);
 
     // Field 3: LOẠI CÔNG NGHỆ & MÀU NHẬN DIỆN (y = 406.f, 5 tall cards at y = 434.f)
     sf::Text f3Lbl(toSfString("LOẠI CÔNG NGHỆ & MÀU NHẬN DIỆN"), Theme::FontPrimary, Theme::scaleFont(11));

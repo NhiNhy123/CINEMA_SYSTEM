@@ -28,12 +28,20 @@ private:
     string hinhThucThanhToan;
     string maGiaoDich;
     string trangThaiThanhToan;
+    string maKhuyenMai;
+    double tienGiamVoucher;
+    string maCa;
+    double tienGoc;
+    int soDiemQuyDoi;
+    double tienGiamDiem;
 
     vector<InvoiceFBItem> chiTietFB;
 
 public:
     Invoice();
     Invoice(string maHD, string maKH, string maNV, string thoiGian, double tongT, string hinhThuc, string maGD, string trangThai);
+    Invoice(string maHD, string maKH, string maNV, string thoiGian, double tongT, string hinhThuc, string maGD, string trangThai,
+            const string& maKM, double tienGiam, const string& maCaTruc);
 
     string getMaHoaDon() const;
     string getMaKhachHang() const;
@@ -43,10 +51,17 @@ public:
     string getHinhThucThanhToan() const;
     string getMaGiaoDich() const;
     string getTrangThaiThanhToan() const;
+    string getMaKhuyenMai() const;
+    double getTienGiamVoucher() const;
+    string getMaCa() const;
+    double getTienGoc() const;
+    int getSoDiemQuyDoi() const;
+    double getTienGiamDiem() const;
     const vector<InvoiceFBItem>& getChiTietFB() const;
 
     void themChiTietFB(const InvoiceFBItem& item);
     void setTrangThaiThanhToan(const string& trangThai);
+    void setFinancialSnapshot(double goc, int diemQuyDoi, double giamDiem);
     string toCSV() const;
     Invoice fromCSV(const string& line);
 

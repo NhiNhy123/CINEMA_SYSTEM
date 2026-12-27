@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <ctime>
 #include <map>
 #include <set>
@@ -188,15 +189,69 @@ static bool validatePosPromoEligibility(const std::string& startD, const std::st
     return true;
 }
 
+bool CinemaUIApp::ensureStaffHasOpenShiftForPos(std::string& outShiftId, bool showPopup) {
+    outShiftId.clear();
+    if (currentUserId.empty()) {
+        currentShiftId.clear();
+        shiftIsClosed = true;
+        if (showPopup && confirmPopup) {
+            confirmPopup->show(
+                "CHƯA MỞ CA LÀM VIỆC",
+                "Không xác định được tài khoản nhân viên đang đăng nhập.\nVui lòng đăng nhập lại và mở ca trước khi bán vé.",
+                ButtonStyle::Danger,
+                "Đóng",
+                ""
+            );
+        }
+        return false;
+    }
+
+    sqlite3* dbConn = nullptr;
+    if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK && dbConn) {
+        sqlite3_stmt* shStmt = nullptr;
+        const char* qActiveShift =
+            "SELECT maCa FROM shift_managements "
+            "WHERE maNhanVien = ? AND trangThai = 'DangLam' "
+            "  AND COALESCE(daKhoaBaoCao, 'false') NOT IN ('true', '1') "
+            "ORDER BY maCa DESC LIMIT 1;";
+        if (sqlite3_prepare_v2(dbConn, qActiveShift, -1, &shStmt, nullptr) == SQLITE_OK) {
+            sqlite3_bind_text(shStmt, 1, currentUserId.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(shStmt) == SQLITE_ROW) {
+                const char* cCa = reinterpret_cast<const char*>(sqlite3_column_text(shStmt, 0));
+                if (cCa && cCa[0] != '\0') outShiftId = cCa;
+            }
+            sqlite3_finalize(shStmt);
+        }
+        sqlite3_close(dbConn);
+    } else if (dbConn) {
+        sqlite3_close(dbConn);
+    }
+
+    if (!outShiftId.empty()) {
+        currentShiftId = outShiftId;
+        shiftIsClosed = false;
+        return true;
+    }
+
+    currentShiftId.clear();
+    shiftIsClosed = true;
+    if (showPopup && confirmPopup) {
+        confirmPopup->show(
+            "CHƯA MỞ CA LÀM VIỆC",
+            "Bạn chưa có ca làm việc đang mở hoặc ca hiện tại đã được chốt/khóa.\nVui lòng vào mục 'Chốt ca & Báo cáo' để mở ca trước khi bán vé.",
+            ButtonStyle::Danger,
+            "Đóng",
+            ""
+        );
+    }
+    return false;
+}
+
 void CinemaUIApp::recalculatePosTotals() {
     posSeatTotal = 0.0;
     for (const auto& code : selectedSeatCodes) {
-        for (const auto& s : currentSeats) {
-            if (s.maGhe == code) {
-                posSeatTotal += s.donGia;
-                break;
-            }
-        }
+        const auto seatPrice = currentSeatPricesById.find(code);
+        if (seatPrice != currentSeatPricesById.end()) posSeatTotal += seatPrice->second;
     }
 
     posFnbTotal = 0.0;
@@ -241,6 +296,7 @@ void CinemaUIApp::recalculatePosTotals() {
                     if (pr.getMucGiamToiDa() > 0.0 && rawDisc > pr.getMucGiamToiDa()) {
                         rawDisc = pr.getMucGiamToiDa();
                     }
+                    rawDisc = std::min(rawDisc, posSeatTotal * 0.10);
                     posDiscountAmount = rawDisc;
                     matchedSql = true;
                 }
@@ -271,6 +327,7 @@ void CinemaUIApp::recalculatePosTotals() {
                             if (validatePosPromoEligibility(sStr ? sStr : "", eStr ? eStr : "", pStr ? pStr : "All", posSelectedMovieId, todayKey, errUnused)) {
                                 double rawDisc = totalAfterPoints * (pct / 100.0);
                                 if (maxDisc > 0.0 && rawDisc > maxDisc) rawDisc = maxDisc;
+                                rawDisc = std::min(rawDisc, posSeatTotal * 0.10);
                                 posDiscountAmount = rawDisc;
                                 matchedSql = true;
                             }
@@ -425,6 +482,8 @@ void CinemaUIApp::setupSeatBookingView() {
     // Always start with clean empty F&B cart, points redemption, and closed modals when opening POS
     posSelectedFnb.clear();
     posFnbScrollPage = 0;
+    posSeatScrollOffset = 0.f;
+    posFnbScrollOffset = 0.f;
     posFnbModalOpen = false;
     posFnbModalCategory = 0;
     posFnbModalScrollOffset = 0;
@@ -500,6 +559,10 @@ void CinemaUIApp::setupSeatBookingView() {
         sf::Color(203, 213, 225)
     );
     btnPosAddFnb->setOnClick([this]() {
+        if (currentUserRole == "Staff") {
+            std::string openCa;
+            if (!ensureStaffHasOpenShiftForPos(openCa, true)) return;
+        }
         if (fnbList.empty()) db.docDanhSachFAndB(fnbList);
         if (fnbImageTextures.empty()) reloadFnbImageTextures();
         posFnbModalOpen = true;
@@ -824,11 +887,11 @@ void CinemaUIApp::setupSeatBookingView() {
     btnPosCheckout = std::make_unique<RoundRectButton>(
         "THANH TOÁN & IN VÉ",
         sf::Vector2f(rightStartX + 14.f, 858.f),
-        sf::Vector2f(rightW - 28.f, 44.f),
+        sf::Vector2f(292.f, 44.f),
         ButtonStyle::Primary,
         8.f
     );
-    btnPosCheckout->setFontSize(Theme::scaleFont(19));
+    btnPosCheckout->setFontSize(Theme::scaleFont(16));
     btnPosCheckout->setCustomColors(
         sf::Color(5, 150, 105),
         sf::Color(4, 120, 87),
@@ -836,6 +899,11 @@ void CinemaUIApp::setupSeatBookingView() {
         sf::Color(148, 163, 184)
     );
     btnPosCheckout->setOnClick([this]() {
+        if (currentUserRole == "Staff") {
+            std::string openCa;
+            if (!ensureStaffHasOpenShiftForPos(openCa, true)) return;
+        }
+
         if (selectedSeatCodes.empty() && posSelectedFnb.empty()) {
             if (confirmPopup) {
                 confirmPopup->show("CHƯA CHỌN VÉ / DỊCH VỤ", "Vui lòng chọn ít nhất 1 ghế trên sơ đồ hoặc món F&B trước khi thanh toán!", ButtonStyle::Primary, "Đóng", "");
@@ -910,44 +978,141 @@ void CinemaUIApp::setupSeatBookingView() {
                 "Quay lại"
             );
             confirmPopup->setOnConfirm([this, payMethodStr]() {
-                sqlite3* dbConn = nullptr;
-                static std::atomic<unsigned long long> s_invSeq{100};
-                auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-                std::string invId = "INV-" + std::to_string(nowMs % 10000000) + "-" + std::to_string(s_invSeq++);
+                static bool s_posCheckoutBusy = false;
+                if (s_posCheckoutBusy) return;
+                s_posCheckoutBusy = true;
+                struct BusyReset {
+                    bool& flag;
+                    ~BusyReset() { flag = false; }
+                } busyGuard{s_posCheckoutBusy};
 
-                if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK) {
-                    sqlite3_exec(dbConn, "BEGIN IMMEDIATE TRANSACTION;", nullptr, nullptr, nullptr);
+                if (selectedSeatCodes.empty() && posSelectedFnb.empty()) return;
 
-                    // Re-verify Double Booking in SQLite directly inside the active transaction
-                    bool conflict = false;
-                    std::vector<std::string> conflictSeats;
-                    if (!selectedSeatCodes.empty()) {
-                        for (const auto& code : selectedSeatCodes) {
-                            std::string chkSql = "SELECT trangThai FROM seat_status WHERE maSuatChieu = '" + currentShowtimeId + "' AND maGhe = '" + code + "';";
-                            sqlite3_stmt* chkStmt = nullptr;
-                            if (sqlite3_prepare_v2(dbConn, chkSql.c_str(), -1, &chkStmt, nullptr) == SQLITE_OK) {
-                                if (sqlite3_step(chkStmt) == SQLITE_ROW) {
-                                    const char* st = reinterpret_cast<const char*>(sqlite3_column_text(chkStmt, 0));
-                                    if (st && std::string(st) == "DaDat") {
-                                        conflict = true;
-                                        conflictSeats.push_back(code);
+                auto generateNextSeqId = [](sqlite3* conn, const char* prefix, const std::vector<const char*>& queries) -> std::string {
+                    int maxNum = 0;
+                    std::size_t pLen = std::strlen(prefix);
+                    std::set<std::string> existing;
+                    for (const char* q : queries) {
+                        sqlite3_stmt* st = nullptr;
+                        if (sqlite3_prepare_v2(conn, q, -1, &st, nullptr) == SQLITE_OK) {
+                            while (sqlite3_step(st) == SQLITE_ROW) {
+                                const char* raw = reinterpret_cast<const char*>(sqlite3_column_text(st, 0));
+                                if (!raw) continue;
+                                std::string s(raw);
+                                existing.insert(s);
+                                if (s.size() > pLen && s.compare(0, pLen, prefix) == 0) {
+                                    std::string numPart = s.substr(pLen);
+                                    bool allDig = !numPart.empty() && std::all_of(numPart.begin(), numPart.end(),
+                                        [](unsigned char ch) { return std::isdigit(ch) != 0; });
+                                    if (allDig) {
+                                        try {
+                                            int v = std::stoi(numPart);
+                                            if (v > maxNum) maxNum = v;
+                                        } catch (...) {}
                                     }
                                 }
-                                sqlite3_finalize(chkStmt);
+                            }
+                            sqlite3_finalize(st);
+                        }
+                    }
+                    int cand = maxNum + 1;
+                    while (true) {
+                        char buf[32];
+                        std::snprintf(buf, sizeof(buf), "%s%02d", prefix, cand++);
+                        std::string id(buf);
+                        if (existing.find(id) == existing.end()) return id;
+                    }
+                };
+
+                sqlite3* dbConn = nullptr;
+                std::string invId;
+                std::string payTxnId;
+                std::string txError;
+                bool txCommitted = false;
+                int earnedPtsCommitted = 0;
+                int redeemedPtsCommitted = 0;
+
+                if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK && dbConn) {
+                    if (sqlite3_exec(dbConn, "BEGIN IMMEDIATE TRANSACTION;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+                        txError = std::string("Không thể bắt đầu giao dịch CSDL: ") + sqlite3_errmsg(dbConn);
+                        sqlite3_close(dbConn);
+                    } else {
+                        bool txOk = true;
+
+                        // Re-verify Double Booking in SQLite directly inside the active transaction
+                        bool conflict = false;
+                        std::vector<std::string> conflictSeats;
+                        if (!selectedSeatCodes.empty()) {
+                            for (const auto& code : selectedSeatCodes) {
+                                sqlite3_stmt* chkStmt = nullptr;
+                                if (sqlite3_prepare_v2(dbConn, "SELECT trangThai FROM seat_status WHERE maSuatChieu = ? AND maGhe = ?;", -1, &chkStmt, nullptr) == SQLITE_OK) {
+                                    sqlite3_bind_text(chkStmt, 1, currentShowtimeId.c_str(), -1, SQLITE_TRANSIENT);
+                                    sqlite3_bind_text(chkStmt, 2, code.c_str(), -1, SQLITE_TRANSIENT);
+                                    if (sqlite3_step(chkStmt) == SQLITE_ROW) {
+                                        const char* st = reinterpret_cast<const char*>(sqlite3_column_text(chkStmt, 0));
+                                        if (st && std::string(st) == "DaDat") {
+                                            conflict = true;
+                                            conflictSeats.push_back(code);
+                                        }
+                                    }
+                                    sqlite3_finalize(chkStmt);
+                                }
+                            }
+                            if (conflict) {
+                                sqlite3_exec(dbConn, "ROLLBACK;", nullptr, nullptr, nullptr);
+                                sqlite3_close(dbConn);
+                                refreshSeatsForShowtime(currentShowtimeId);
+                                std::string errSeats = "";
+                                for (size_t i = 0; i < conflictSeats.size(); ++i) {
+                                    errSeats += conflictSeats[i] + (i + 1 < conflictSeats.size() ? ", " : "");
+                                }
+                                if (confirmPopup) {
+                                    confirmPopup->show(
+                                        "GHẾ ĐÃ ĐƯỢC ĐẶT TRƯỚC",
+                                        "Ghế [" + errSeats + "] vừa được quầy khác hoặc khách online thanh toán thành công!\nVui lòng chọn ghế khác.",
+                                        ButtonStyle::Danger,
+                                        "Đóng",
+                                        ""
+                                    );
+                                }
+                                return;
                             }
                         }
-                        if (conflict) {
+
+                        // Always verify live OPEN (DangLam, unlocked) shift for logged-in staff directly from SQLite inside the transaction
+                        std::string verifiedShiftId;
+                        {
+                            sqlite3_stmt* shStmt = nullptr;
+                            const char* qActiveShift =
+                                "SELECT maCa FROM shift_managements "
+                                "WHERE maNhanVien = ? AND trangThai = 'DangLam' "
+                                "  AND COALESCE(daKhoaBaoCao, 'false') NOT IN ('true', '1') "
+                                "ORDER BY maCa DESC LIMIT 1;";
+                            if (sqlite3_prepare_v2(dbConn, qActiveShift, -1, &shStmt, nullptr) == SQLITE_OK) {
+                                sqlite3_bind_text(shStmt, 1, currentUserId.c_str(), -1, SQLITE_TRANSIENT);
+                                if (sqlite3_step(shStmt) == SQLITE_ROW) {
+                                    const char* cCa = reinterpret_cast<const char*>(sqlite3_column_text(shStmt, 0));
+                                    if (cCa && cCa[0] != '\0') verifiedShiftId = cCa;
+                                }
+                                sqlite3_finalize(shStmt);
+                            }
+                        }
+
+                        if (currentUserRole == "Staff" && verifiedShiftId.empty()) {
                             sqlite3_exec(dbConn, "ROLLBACK;", nullptr, nullptr, nullptr);
                             sqlite3_close(dbConn);
+                            currentShiftId.clear();
+                            shiftIsClosed = true;
+                            selectedSeatCodes.clear();
+                            posSelectedFnb.clear();
+                            posSeatScrollOffset = 0.f;
+                            posFnbScrollOffset = 0.f;
                             refreshSeatsForShowtime(currentShowtimeId);
-                            std::string errSeats = "";
-                            for (size_t i = 0; i < conflictSeats.size(); ++i) {
-                                errSeats += conflictSeats[i] + (i + 1 < conflictSeats.size() ? ", " : "");
-                            }
+                            recalculatePosTotals();
                             if (confirmPopup) {
                                 confirmPopup->show(
-                                    "GHẾ ĐÃ ĐƯỢC ĐẶT TRƯỚC",
-                                    "Ghế [" + errSeats + "] vừa được quầy khác hoặc khách online thanh toán thành công!\nVui lòng chọn ghế khác.",
+                                    "CA LÀM VIỆC ĐÃ ĐÓNG",
+                                    "Ca làm việc của bạn đã bị chốt/khóa hoặc chưa được mở.\nGiao dịch chưa được ghi nhận và các ghế tạm chọn đã được giải phóng.\nVui lòng vào mục 'Chốt ca & Báo cáo' để mở ca mới trước khi bán vé.",
                                     ButtonStyle::Danger,
                                     "Đóng",
                                     ""
@@ -955,123 +1120,383 @@ void CinemaUIApp::setupSeatBookingView() {
                             }
                             return;
                         }
-                    }
+                        currentShiftId = verifiedShiftId;
 
-                    // Look up strictly OPEN (DangLam) shift ID for logged-in staff
-                    if (currentShiftId.empty()) {
-                        sqlite3_stmt* shStmt = nullptr;
-                        const char* qActiveShift =
-                            "SELECT maCa FROM shift_managements "
-                            "WHERE maNhanVien = ? AND trangThai = 'DangLam' AND COALESCE(daKhoaBaoCao, 'false') != 'true' "
-                            "ORDER BY maCa DESC LIMIT 1;";
-                        if (sqlite3_prepare_v2(dbConn, qActiveShift, -1, &shStmt, nullptr) == SQLITE_OK) {
-                            sqlite3_bind_text(shStmt, 1, currentUserId.c_str(), -1, SQLITE_TRANSIENT);
-                            if (sqlite3_step(shStmt) == SQLITE_ROW) {
-                                const char* cCa = reinterpret_cast<const char*>(sqlite3_column_text(shStmt, 0));
-                                if (cCa) currentShiftId = cCa;
-                            }
-                            sqlite3_finalize(shStmt);
-                        }
-                    }
+                        // Generate unique sequential HD%02d invoice ID and GD%02d payment transaction ID
+                        invId = generateNextSeqId(dbConn, "HD", {
+                            "SELECT maHoaDon FROM invoices WHERE maHoaDon LIKE 'HD%';",
+                            "SELECT maHoaDon FROM shift_invoice_links WHERE maHoaDon LIKE 'HD%';",
+                            "SELECT maHoaDon FROM tickets WHERE maHoaDon LIKE 'HD%';",
+                            "SELECT maHoaDon FROM invoice_fb_items WHERE maHoaDon LIKE 'HD%';"
+                        });
+                        payTxnId = generateNextSeqId(dbConn, "GD", {
+                            "SELECT maGiaoDich FROM invoices WHERE maGiaoDich LIKE 'GD%';"
+                        });
 
-                    std::time_t tNow = std::time(nullptr);
-                    char tBuf[32];
-                    std::strftime(tBuf, sizeof(tBuf), "%d/%m/%Y %H:%M:%S", std::localtime(&tNow));
+                        std::time_t tNow = std::time(nullptr);
+                        char tBuf[32];
+                        std::strftime(tBuf, sizeof(tBuf), "%d/%m/%Y %H:%M:%S", std::localtime(&tNow));
 
-                    std::string qInv = "INSERT INTO invoices (maHoaDon, maKhachHang, maNhanVien, thoiGianLap, tongTien, hinhThucThanhToan, maGiaoDich, trangThaiThanhToan, maCa) VALUES ('"
-                        + invId + "', '"
-                        + (posMemberId.empty() ? "KHACH_LE" : posMemberId) + "', '"
-                        + currentUserId + "', '"
-                        + std::string(tBuf) + "', '"
-                        + std::to_string(static_cast<long long>(std::round(posGrandTotal))) + "', '" + payMethodStr + "', 'POS-" + invId.substr(4) + "', 'DaThanhToan', '" + currentShiftId + "');";
-                    sqlite3_exec(dbConn, qInv.c_str(), nullptr, nullptr, nullptr);
+                        // Compute canonical financial snapshot once inside the transaction:
+                        // tienGoc = tickets + F&B subtotal (before voucher & points)
+                        // tienGiamVoucher = actual voucher discount applied (capped at tienGoc)
+                        // soDiemQuyDoi / tienGiamDiem = actual redeemed points & discount (1 point = 100 VND)
+                        // tongTien = max(0, tienGoc - tienGiamVoucher - tienGiamDiem)
+                        long long rawOriginTotal = std::max(0LL, static_cast<long long>(std::round(posSeatTotal + posFnbTotal)));
 
-                    double subTotal = posSeatTotal + posFnbTotal;
-                    double discountFactor = (subTotal > 0.0) ? (posGrandTotal / subTotal) : 1.0;
-                    long long accumulatedItemTotal = 0;
-
-                    for (size_t i = 0; i < selectedSeatCodes.size(); ++i) {
-                        const auto& code = selectedSeatCodes[i];
-                        double originalTicketPrice = 75000.0;
-                        for (const auto& s : currentSeats) {
-                            if (s.maGhe == code) {
-                                originalTicketPrice = s.donGia;
-                                break;
+                        std::string appliedPromoId;
+                        std::string appliedPromoName;
+                        long long appliedPromoDiscount = 0;
+                        if (posVoucherApplied && !posVoucherCode.empty() && posDiscountAmount > 0.0) {
+                            for (const auto& pr : promoList) {
+                                if (pr.getMaCode() == posVoucherCode || pr.getMaKhuyenMai() == posVoucherCode) {
+                                    appliedPromoId = pr.getMaKhuyenMai();
+                                    appliedPromoName = pr.getTenKhuyenMai();
+                                    appliedPromoDiscount = std::min(rawOriginTotal, std::max(0LL, static_cast<long long>(std::round(posDiscountAmount))));
+                                    break;
+                                }
                             }
                         }
-                        long long ticketPrice = static_cast<long long>(std::round(originalTicketPrice * discountFactor));
-                        if (i + 1 == selectedSeatCodes.size() && posSelectedFnb.empty()) {
-                            long long expectedGrand = static_cast<long long>(std::round(posGrandTotal));
-                            if (accumulatedItemTotal + ticketPrice != expectedGrand) {
-                                ticketPrice = expectedGrand - accumulatedItemTotal;
+
+                        int dbCurPts = posMemberPoints;
+                        int redeemedPtsActual = 0;
+                        long long pointDiscInt = 0;
+                        if (!posMemberId.empty()) {
+                            sqlite3_stmt* curPtStmt = nullptr;
+                            if (sqlite3_prepare_v2(dbConn, "SELECT COALESCE(diemTichLuy, 0) FROM customers WHERE maKhachHang = ?;", -1, &curPtStmt, nullptr) == SQLITE_OK) {
+                                sqlite3_bind_text(curPtStmt, 1, posMemberId.c_str(), -1, SQLITE_TRANSIENT);
+                                if (sqlite3_step(curPtStmt) == SQLITE_ROW) {
+                                    dbCurPts = sqlite3_column_int(curPtStmt, 0);
+                                }
+                                sqlite3_finalize(curPtStmt);
+                            }
+                            redeemedPtsActual = std::max(0, std::min(posRedeemedPoints, dbCurPts));
+                            long long afterVoucher = std::max(0LL, rawOriginTotal - appliedPromoDiscount);
+                            pointDiscInt = std::min(afterVoucher, static_cast<long long>(redeemedPtsActual) * 100LL);
+                            if (pointDiscInt == 0) redeemedPtsActual = 0;
+                        }
+
+                        long long grandTotalInt = std::max(0LL, rawOriginTotal - appliedPromoDiscount - pointDiscInt);
+
+                        // 1. Insert Invoice with complete financial snapshot (parameterized, NULL for optional FKs when empty)
+                        {
+                            sqlite3_stmt* invStmt = nullptr;
+                            const char* qInv =
+                                "INSERT INTO invoices (maHoaDon, maKhachHang, maNhanVien, thoiGianLap, tongTien, hinhThucThanhToan, maGiaoDich, trangThaiThanhToan, maCa, maKhuyenMai, tienGiamVoucher, tenVoucher, tienGoc, soDiemQuyDoi, tienGiamDiem) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, 'DaThanhToan', ?, ?, ?, ?, ?, ?, ?);";
+                            if (sqlite3_prepare_v2(dbConn, qInv, -1, &invStmt, nullptr) == SQLITE_OK) {
+                                sqlite3_bind_text(invStmt, 1, invId.c_str(), -1, SQLITE_TRANSIENT);
+                                if (posMemberId.empty()) sqlite3_bind_null(invStmt, 2);
+                                else sqlite3_bind_text(invStmt, 2, posMemberId.c_str(), -1, SQLITE_TRANSIENT);
+                                if (currentUserId.empty()) sqlite3_bind_null(invStmt, 3);
+                                else sqlite3_bind_text(invStmt, 3, currentUserId.c_str(), -1, SQLITE_TRANSIENT);
+                                sqlite3_bind_text(invStmt, 4, tBuf, -1, SQLITE_TRANSIENT);
+                                sqlite3_bind_double(invStmt, 5, static_cast<double>(grandTotalInt));
+                                sqlite3_bind_text(invStmt, 6, payMethodStr.c_str(), -1, SQLITE_TRANSIENT);
+                                sqlite3_bind_text(invStmt, 7, payTxnId.c_str(), -1, SQLITE_TRANSIENT);
+                                if (currentShiftId.empty()) sqlite3_bind_null(invStmt, 8);
+                                else sqlite3_bind_text(invStmt, 8, currentShiftId.c_str(), -1, SQLITE_TRANSIENT);
+                                if (!appliedPromoId.empty() && appliedPromoDiscount > 0) {
+                                    sqlite3_bind_text(invStmt, 9, appliedPromoId.c_str(), -1, SQLITE_TRANSIENT);
+                                    sqlite3_bind_double(invStmt, 10, static_cast<double>(appliedPromoDiscount));
+                                    sqlite3_bind_text(invStmt, 11, appliedPromoName.c_str(), -1, SQLITE_TRANSIENT);
+                                } else {
+                                    sqlite3_bind_null(invStmt, 9);
+                                    sqlite3_bind_double(invStmt, 10, 0.0);
+                                    sqlite3_bind_text(invStmt, 11, "", -1, SQLITE_TRANSIENT);
+                                }
+                                sqlite3_bind_double(invStmt, 12, static_cast<double>(rawOriginTotal));
+                                sqlite3_bind_int(invStmt, 13, redeemedPtsActual);
+                                sqlite3_bind_double(invStmt, 14, static_cast<double>(pointDiscInt));
+                                if (sqlite3_step(invStmt) != SQLITE_DONE) {
+                                    txOk = false;
+                                    txError = std::string("Lỗi lưu hóa đơn: ") + sqlite3_errmsg(dbConn);
+                                }
+                                sqlite3_finalize(invStmt);
+                            } else {
+                                txOk = false;
+                                txError = std::string("Lỗi chuẩn bị lưu hóa đơn: ") + sqlite3_errmsg(dbConn);
                             }
                         }
-                        accumulatedItemTotal += ticketPrice;
 
-                        std::string tId = "T-" + invId.substr(4) + "-" + code;
-                        std::string qTick = "INSERT INTO tickets (maVe, maHoaDon, maSuatChieu, maGhe, giaVeThucTe, maQRCode, trangThaiSuDung) VALUES ('"
-                            + tId + "', '"
-                            + invId + "', '"
-                            + currentShowtimeId + "', '"
-                            + code + "', '" + std::to_string(ticketPrice) + "', 'QR-" + code + "', 'ChuaCheckIn');";
-                        sqlite3_exec(dbConn, qTick.c_str(), nullptr, nullptr, nullptr);
-
-                        std::string qStat = "INSERT OR REPLACE INTO seat_status (maSuatChieu, maGhe, trangThai) VALUES ('"
-                            + currentShowtimeId + "', '" + code + "', 'DaDat');";
-                        sqlite3_exec(dbConn, qStat.c_str(), nullptr, nullptr, nullptr);
-                    }
-
-                    for (size_t i = 0; i < posSelectedFnb.size(); ++i) {
-                        const auto& f = posSelectedFnb[i];
-                        std::string realFbId = "FB_POS";
-                        for (const auto& fbItem : fnbList) {
-                            if (fbItem.getTenMatHang() == f.first) {
-                                realFbId = fbItem.getMaMatHang();
-                                break;
+                        // 1b. Record explicit invoice-to-shift link in shift_invoice_links (same transaction)
+                        if (txOk && !currentShiftId.empty()) {
+                            sqlite3_stmt* linkStmt = nullptr;
+                            const char* qLink = "INSERT INTO shift_invoice_links (maCa, maHoaDon) VALUES (?, ?);";
+                            if (sqlite3_prepare_v2(dbConn, qLink, -1, &linkStmt, nullptr) == SQLITE_OK) {
+                                sqlite3_bind_text(linkStmt, 1, currentShiftId.c_str(), -1, SQLITE_TRANSIENT);
+                                sqlite3_bind_text(linkStmt, 2, invId.c_str(), -1, SQLITE_TRANSIENT);
+                                if (sqlite3_step(linkStmt) != SQLITE_DONE) {
+                                    txOk = false;
+                                    txError = std::string("Lỗi lưu liên kết hóa đơn với ca: ") + sqlite3_errmsg(dbConn);
+                                }
+                                sqlite3_finalize(linkStmt);
+                            } else {
+                                txOk = false;
+                                txError = std::string("Lỗi chuẩn bị lưu liên kết hóa đơn với ca: ") + sqlite3_errmsg(dbConn);
                             }
                         }
-                        long long fnbPrice = static_cast<long long>(std::round(f.second * discountFactor));
-                        if (i + 1 == posSelectedFnb.size()) {
-                            long long expectedGrand = static_cast<long long>(std::round(posGrandTotal));
-                            if (accumulatedItemTotal + fnbPrice != expectedGrand) {
-                                fnbPrice = expectedGrand - accumulatedItemTotal;
+
+                        // 1c. Record voucher usage history in invoice_voucher_usage (same transaction, once per invoice)
+                        if (txOk && !appliedPromoId.empty() && appliedPromoDiscount > 0) {
+                            sqlite3_stmt* vuStmt = nullptr;
+                            const char* qVu =
+                                "INSERT INTO invoice_voucher_usage (maHoaDon, maKhuyenMai, soTienGiam, thoiDiemApDung) "
+                                "VALUES (?, ?, ?, ?);";
+                            if (sqlite3_prepare_v2(dbConn, qVu, -1, &vuStmt, nullptr) == SQLITE_OK) {
+                                sqlite3_bind_text(vuStmt, 1, invId.c_str(), -1, SQLITE_TRANSIENT);
+                                sqlite3_bind_text(vuStmt, 2, appliedPromoId.c_str(), -1, SQLITE_TRANSIENT);
+                                sqlite3_bind_double(vuStmt, 3, static_cast<double>(appliedPromoDiscount));
+                                sqlite3_bind_text(vuStmt, 4, tBuf, -1, SQLITE_TRANSIENT);
+                                if (sqlite3_step(vuStmt) != SQLITE_DONE) {
+                                    txOk = false;
+                                    txError = std::string("Lỗi lưu lịch sử áp dụng voucher: ") + sqlite3_errmsg(dbConn);
+                                }
+                                sqlite3_finalize(vuStmt);
+                            } else {
+                                txOk = false;
+                                txError = std::string("Lỗi chuẩn bị lưu lịch sử voucher: ") + sqlite3_errmsg(dbConn);
                             }
                         }
-                        accumulatedItemTotal += fnbPrice;
 
-                        std::string qFb = "INSERT INTO invoice_fb_items (maHoaDon, maMatHang, tenMatHangTaiThoiDiem, soLuong, donGiaTaiThoiDiem, thanhTien) VALUES ('"
-                            + invId + "', '" + realFbId + "', '" + f.first + "', '1', '" + std::to_string(fnbPrice) + "', '" + std::to_string(fnbPrice) + "');";
-                        sqlite3_exec(dbConn, qFb.c_str(), nullptr, nullptr, nullptr);
-                    }
+                        // 2. Insert Tickets & Seat Status (store gross original ticket price; discounts are recorded on invoices & usage tables)
+                        for (size_t i = 0; txOk && i < selectedSeatCodes.size(); ++i) {
+                            const auto& code = selectedSeatCodes[i];
+                            double originalTicketPrice = 75000.0;
+                            const auto seatPrice = currentSeatPricesById.find(code);
+                            if (seatPrice != currentSeatPricesById.end()) originalTicketPrice = seatPrice->second;
+                            long long ticketPrice = static_cast<long long>(std::round(originalTicketPrice));
 
-                    // Update customer loyalty points (deduct redeemed points ONCE + add earned points) and total spending in SQLite
-                    if (!posMemberId.empty()) {
-                        int redeemedPts = std::max(0, std::min(posRedeemedPoints, posMemberPoints));
-                        int addedPts = static_cast<int>(std::round(posGrandTotal / 10000.0));
-                        int netDelta = addedPts - redeemedPts;
-                        posMemberPoints = std::max(0, posMemberPoints + netDelta);
+                            std::string tId = "T-" + invId + "-" + code;
+                            std::string qrCode = "QR-" + code;
+                            sqlite3_stmt* tStmt = nullptr;
+                            const char* qTick =
+                                "INSERT INTO tickets (maVe, maHoaDon, maSuatChieu, maGhe, giaVeThucTe, maQRCode, trangThaiSuDung) "
+                                "VALUES (?, ?, ?, ?, ?, ?, 'ChuaCheckIn');";
+                            if (sqlite3_prepare_v2(dbConn, qTick, -1, &tStmt, nullptr) == SQLITE_OK) {
+                                sqlite3_bind_text(tStmt, 1, tId.c_str(), -1, SQLITE_TRANSIENT);
+                                sqlite3_bind_text(tStmt, 2, invId.c_str(), -1, SQLITE_TRANSIENT);
+                                sqlite3_bind_text(tStmt, 3, currentShowtimeId.c_str(), -1, SQLITE_TRANSIENT);
+                                sqlite3_bind_text(tStmt, 4, code.c_str(), -1, SQLITE_TRANSIENT);
+                                sqlite3_bind_double(tStmt, 5, static_cast<double>(ticketPrice));
+                                sqlite3_bind_text(tStmt, 6, qrCode.c_str(), -1, SQLITE_TRANSIENT);
+                                if (sqlite3_step(tStmt) != SQLITE_DONE) {
+                                    txOk = false;
+                                    txError = std::string("Lỗi lưu vé ghế ") + code + ": " + sqlite3_errmsg(dbConn);
+                                }
+                                sqlite3_finalize(tStmt);
+                            } else {
+                                txOk = false;
+                                txError = std::string("Lỗi chuẩn bị lưu vé: ") + sqlite3_errmsg(dbConn);
+                            }
 
-                        std::string qUpd = "UPDATE customers SET diemTichLuy = CAST(MAX(0, CAST(diemTichLuy AS INTEGER) + (" + std::to_string(netDelta) + ")) AS TEXT), "
-                                           "tongChiTieu = CAST(CAST(tongChiTieu AS INTEGER) + " + std::to_string(static_cast<long long>(std::round(posGrandTotal))) + " AS TEXT) "
-                                           "WHERE maKhachHang = '" + posMemberId + "';";
-                        sqlite3_exec(dbConn, qUpd.c_str(), nullptr, nullptr, nullptr);
-
-                        if (redeemedPts > 0) {
-                            std::string gdRedeemId = "GD-" + std::to_string(nowMs % 10000000) + "-" + std::to_string(s_invSeq++);
-                            std::string qRedeem = "INSERT INTO customer_points_history (maGiaoDichDiem, maKhachHang, loaiGiaoDich, soDiem, noiDung, thoiGian) VALUES ('"
-                                + gdRedeemId + "', '" + posMemberId + "', 'DoiDiem', '" + std::to_string(redeemedPts) + "', 'Quy đổi điểm cho hóa đơn " + invId + "', '" + std::string(tBuf) + "');";
-                            sqlite3_exec(dbConn, qRedeem.c_str(), nullptr, nullptr, nullptr);
+                            if (txOk) {
+                                sqlite3_stmt* sStmt = nullptr;
+                                const char* qStat = "INSERT OR REPLACE INTO seat_status (maSuatChieu, maGhe, trangThai) VALUES (?, ?, 'DaDat');";
+                                if (sqlite3_prepare_v2(dbConn, qStat, -1, &sStmt, nullptr) == SQLITE_OK) {
+                                    sqlite3_bind_text(sStmt, 1, currentShowtimeId.c_str(), -1, SQLITE_TRANSIENT);
+                                    sqlite3_bind_text(sStmt, 2, code.c_str(), -1, SQLITE_TRANSIENT);
+                                    if (sqlite3_step(sStmt) != SQLITE_DONE) {
+                                        txOk = false;
+                                        txError = std::string("Lỗi cập nhật trạng thái ghế ") + code + ": " + sqlite3_errmsg(dbConn);
+                                    }
+                                    sqlite3_finalize(sStmt);
+                                } else {
+                                    txOk = false;
+                                    txError = std::string("Lỗi chuẩn bị cập nhật ghế: ") + sqlite3_errmsg(dbConn);
+                                }
+                            }
                         }
-                        if (addedPts > 0) {
-                            std::string gdId = "GD-" + std::to_string(nowMs % 10000000) + "-" + std::to_string(s_invSeq++);
-                            std::string qHist = "INSERT INTO customer_points_history (maGiaoDichDiem, maKhachHang, loaiGiaoDich, soDiem, noiDung, thoiGian) VALUES ('"
-                                + gdId + "', '" + posMemberId + "', 'TichDiem', '" + std::to_string(addedPts) + "', 'Tích điểm từ hóa đơn " + invId + "', '" + std::string(tBuf) + "');";
-                            sqlite3_exec(dbConn, qHist.c_str(), nullptr, nullptr, nullptr);
-                        }
-                    }
 
-                    sqlite3_exec(dbConn, "COMMIT;", nullptr, nullptr, nullptr);
-                    sqlite3_close(dbConn);
+                        // 3. Insert F&B items (grouped by maMatHang so PRIMARY KEY (maHoaDon, maMatHang) never conflicts)
+                        if (txOk && !posSelectedFnb.empty()) {
+                            struct AggFnb {
+                                std::string id;
+                                std::string name;
+                                int qty = 0;
+                                long long unitPrice = 0;
+                                long long lineTotal = 0;
+                            };
+                            std::vector<AggFnb> aggFnb;
+                            for (size_t i = 0; i < posSelectedFnb.size(); ++i) {
+                                const auto& f = posSelectedFnb[i];
+                                std::string realFbId = "FB_POS";
+                                for (const auto& fbItem : fnbList) {
+                                    if (fbItem.getTenMatHang() == f.first) {
+                                        realFbId = fbItem.getMaMatHang();
+                                        break;
+                                    }
+                                }
+                                long long fnbPrice = static_cast<long long>(std::round(f.second));
+                                bool merged = false;
+                                for (auto& a : aggFnb) {
+                                    if (a.id == realFbId) {
+                                        a.qty += 1;
+                                        a.lineTotal += fnbPrice;
+                                        merged = true;
+                                        break;
+                                    }
+                                }
+                                if (!merged) {
+                                    aggFnb.push_back({realFbId, f.first, 1, fnbPrice, fnbPrice});
+                                }
+                            }
+
+                            for (const auto& a : aggFnb) {
+                                if (!txOk) break;
+                                sqlite3_stmt* fbStmt = nullptr;
+                                const char* qFb =
+                                    "INSERT INTO invoice_fb_items (maHoaDon, maMatHang, tenMatHangTaiThoiDiem, soLuong, donGiaTaiThoiDiem, thanhTien) "
+                                    "VALUES (?, ?, ?, ?, ?, ?);";
+                                if (sqlite3_prepare_v2(dbConn, qFb, -1, &fbStmt, nullptr) == SQLITE_OK) {
+                                    sqlite3_bind_text(fbStmt, 1, invId.c_str(), -1, SQLITE_TRANSIENT);
+                                    sqlite3_bind_text(fbStmt, 2, a.id.c_str(), -1, SQLITE_TRANSIENT);
+                                    sqlite3_bind_text(fbStmt, 3, a.name.c_str(), -1, SQLITE_TRANSIENT);
+                                    sqlite3_bind_int(fbStmt, 4, a.qty);
+                                    sqlite3_bind_double(fbStmt, 5, static_cast<double>(a.unitPrice));
+                                    sqlite3_bind_double(fbStmt, 6, static_cast<double>(a.lineTotal));
+                                    if (sqlite3_step(fbStmt) != SQLITE_DONE) {
+                                        txOk = false;
+                                        txError = std::string("Lỗi lưu món F&B: ") + sqlite3_errmsg(dbConn);
+                                    }
+                                    sqlite3_finalize(fbStmt);
+                                } else {
+                                    txOk = false;
+                                    txError = std::string("Lỗi chuẩn bị lưu F&B: ") + sqlite3_errmsg(dbConn);
+                                }
+                            }
+                        }
+
+                        // 4. Loyalty points (atomic with invoice, strictly ONCE per invoice, ONLY for valid member)
+                        if (txOk && !posMemberId.empty()) {
+                            bool alreadyEarnedForInv = false;
+                            sqlite3_stmt* dupStmt = nullptr;
+                            std::string invPattern = "%hóa đơn " + invId + "%";
+                            if (sqlite3_prepare_v2(dbConn, "SELECT 1 FROM customer_points_history WHERE maKhachHang = ? AND loaiGiaoDich = 'TichDiem' AND (maHoaDon = ? OR noiDung LIKE ?) LIMIT 1;", -1, &dupStmt, nullptr) == SQLITE_OK) {
+                                sqlite3_bind_text(dupStmt, 1, posMemberId.c_str(), -1, SQLITE_TRANSIENT);
+                                sqlite3_bind_text(dupStmt, 2, invId.c_str(), -1, SQLITE_TRANSIENT);
+                                sqlite3_bind_text(dupStmt, 3, invPattern.c_str(), -1, SQLITE_TRANSIENT);
+                                if (sqlite3_step(dupStmt) == SQLITE_ROW) alreadyEarnedForInv = true;
+                                sqlite3_finalize(dupStmt);
+                            }
+
+                            if (!alreadyEarnedForInv) {
+                                int redeemedPts = redeemedPtsActual;
+                                int addedPts = static_cast<int>(std::round(static_cast<double>(grandTotalInt) / 10000.0));
+                                int netDelta = addedPts - redeemedPts;
+
+                                sqlite3_stmt* updCustStmt = nullptr;
+                                const char* qUpd =
+                                    "UPDATE customers SET diemTichLuy = MAX(0, diemTichLuy + ?), tongChiTieu = tongChiTieu + ? WHERE maKhachHang = ?;";
+                                if (sqlite3_prepare_v2(dbConn, qUpd, -1, &updCustStmt, nullptr) == SQLITE_OK) {
+                                    sqlite3_bind_int(updCustStmt, 1, netDelta);
+                                    sqlite3_bind_double(updCustStmt, 2, static_cast<double>(grandTotalInt));
+                                    sqlite3_bind_text(updCustStmt, 3, posMemberId.c_str(), -1, SQLITE_TRANSIENT);
+                                    if (sqlite3_step(updCustStmt) != SQLITE_DONE || sqlite3_changes(dbConn) != 1) {
+                                        txOk = false;
+                                        txError = std::string("Lỗi cập nhật điểm khách hàng: ") + sqlite3_errmsg(dbConn);
+                                    }
+                                    sqlite3_finalize(updCustStmt);
+                                } else {
+                                    txOk = false;
+                                    txError = std::string("Lỗi chuẩn bị cập nhật điểm: ") + sqlite3_errmsg(dbConn);
+                                }
+
+                                auto insertPointHist = [&](const char* loai, int pts, const std::string& content, std::string* outGdId = nullptr) -> bool {
+                                    std::string gdHistId = generateNextSeqId(dbConn, "GD", {
+                                        "SELECT maGiaoDichDiem FROM customer_points_history WHERE maGiaoDichDiem LIKE 'GD%';"
+                                    });
+                                    sqlite3_stmt* hStmt = nullptr;
+                                    const char* qHist =
+                                        "INSERT INTO customer_points_history (maGiaoDichDiem, maKhachHang, loaiGiaoDich, soDiem, noiDung, thoiGian, maHoaDon) "
+                                        "VALUES (?, ?, ?, ?, ?, ?, ?);";
+                                    bool ok = false;
+                                    if (sqlite3_prepare_v2(dbConn, qHist, -1, &hStmt, nullptr) == SQLITE_OK) {
+                                        sqlite3_bind_text(hStmt, 1, gdHistId.c_str(), -1, SQLITE_TRANSIENT);
+                                        sqlite3_bind_text(hStmt, 2, posMemberId.c_str(), -1, SQLITE_TRANSIENT);
+                                        sqlite3_bind_text(hStmt, 3, loai, -1, SQLITE_TRANSIENT);
+                                        sqlite3_bind_int(hStmt, 4, pts);
+                                        sqlite3_bind_text(hStmt, 5, content.c_str(), -1, SQLITE_TRANSIENT);
+                                        sqlite3_bind_text(hStmt, 6, tBuf, -1, SQLITE_TRANSIENT);
+                                        sqlite3_bind_text(hStmt, 7, invId.c_str(), -1, SQLITE_TRANSIENT);
+                                        ok = (sqlite3_step(hStmt) == SQLITE_DONE);
+                                        if (!ok) txError = std::string("Lỗi lưu lịch sử điểm: ") + sqlite3_errmsg(dbConn);
+                                        sqlite3_finalize(hStmt);
+                                    } else {
+                                        txError = std::string("Lỗi chuẩn bị lưu lịch sử điểm: ") + sqlite3_errmsg(dbConn);
+                                    }
+                                    if (ok && outGdId) *outGdId = gdHistId;
+                                    return ok;
+                                };
+
+                                if (txOk && redeemedPts > 0) {
+                                    std::string redeemGdId;
+                                    txOk = insertPointHist("DoiDiem", redeemedPts, "Quy đổi điểm cho hóa đơn " + invId, &redeemGdId);
+                                    if (txOk) {
+                                        sqlite3_stmt* prStmt = nullptr;
+                                        const char* qPr =
+                                            "INSERT INTO invoice_point_redemptions (maHoaDon, maKhachHang, maGiaoDichDiem, soDiemDaDung, soTienGiam, thoiDiemApDung) "
+                                            "VALUES (?, ?, ?, ?, ?, ?);";
+                                        if (sqlite3_prepare_v2(dbConn, qPr, -1, &prStmt, nullptr) == SQLITE_OK) {
+                                            sqlite3_bind_text(prStmt, 1, invId.c_str(), -1, SQLITE_TRANSIENT);
+                                            sqlite3_bind_text(prStmt, 2, posMemberId.c_str(), -1, SQLITE_TRANSIENT);
+                                            sqlite3_bind_text(prStmt, 3, redeemGdId.c_str(), -1, SQLITE_TRANSIENT);
+                                            sqlite3_bind_int(prStmt, 4, redeemedPts);
+                                            sqlite3_bind_double(prStmt, 5, static_cast<double>(pointDiscInt));
+                                            sqlite3_bind_text(prStmt, 6, tBuf, -1, SQLITE_TRANSIENT);
+                                            if (sqlite3_step(prStmt) != SQLITE_DONE) {
+                                                txOk = false;
+                                                txError = std::string("Lỗi lưu liên kết quy đổi điểm hóa đơn: ") + sqlite3_errmsg(dbConn);
+                                            }
+                                            sqlite3_finalize(prStmt);
+                                        } else {
+                                            txOk = false;
+                                            txError = std::string("Lỗi chuẩn bị lưu liên kết quy đổi điểm: ") + sqlite3_errmsg(dbConn);
+                                        }
+                                    }
+                                    if (txOk) redeemedPtsCommitted = redeemedPts;
+                                }
+                                if (txOk && addedPts > 0) {
+                                    txOk = insertPointHist("TichDiem", addedPts, "Tích điểm từ hóa đơn " + invId);
+                                    if (txOk) earnedPtsCommitted = addedPts;
+                                }
+                            }
+                        }
+
+                        if (txOk) {
+                            if (sqlite3_exec(dbConn, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK) {
+                                txCommitted = true;
+                            } else {
+                                txError = std::string("Lỗi xác nhận giao dịch CSDL: ") + sqlite3_errmsg(dbConn);
+                                sqlite3_exec(dbConn, "ROLLBACK;", nullptr, nullptr, nullptr);
+                            }
+                        } else {
+                            sqlite3_exec(dbConn, "ROLLBACK;", nullptr, nullptr, nullptr);
+                        }
+                        sqlite3_close(dbConn);
+                    }
+                } else {
+                    txError = "Không thể mở cơ sở dữ liệu DATA/cinema.db.";
+                    if (dbConn) sqlite3_close(dbConn);
+                }
+
+                if (!txCommitted) {
+                    if (confirmPopup) {
+                        confirmPopup->show(
+                            "THANH TOÁN THẤT BẠI",
+                            (txError.empty() ? "Không thể lưu giao dịch thanh toán vào CSDL." : txError) + "\nĐơn hàng và điểm hội viên chưa bị thay đổi.",
+                            ButtonStyle::Danger,
+                            "Đóng",
+                            ""
+                        );
+                    }
+                    return;
+                }
+
+                // Sync in-memory customer list from SQLite for CRM consistency
+                if (!posMemberId.empty()) {
+                    customerList.clear();
+                    db.docDanhSachUsers(customerList);
                 }
 
                 // Mark visual seats as booked
@@ -1085,7 +1510,13 @@ void CinemaUIApp::setupSeatBookingView() {
                     }
                 }
 
-                ActivityLog::ghiNhan(currentUserId, currentUserRole, "XUAT_VE_POS", "Bán " + std::to_string(selectedSeatCodes.size()) + " vé (" + invId + "), tổng: " + formatVND(posGrandTotal));
+                ActivityLog::ghiNhan(currentUserId, currentUserRole, "XUAT_VE_POS",
+                                     "Bán " + std::to_string(selectedSeatCodes.size()) + " vé (" + invId + " / " + payTxnId + "), tổng: " + formatVND(posGrandTotal));
+
+                std::string ptsSummary;
+                if (!posMemberId.empty() && earnedPtsCommitted > 0) {
+                    ptsSummary = "\nĐiểm tích lũy cộng thêm: +" + std::to_string(earnedPtsCommitted) + " điểm";
+                }
 
                 selectedSeatCodes.clear();
                 posSelectedFnb.clear();
@@ -1112,7 +1543,7 @@ void CinemaUIApp::setupSeatBookingView() {
                 if (confirmPopup) {
                     confirmPopup->show(
                         "THANH TOÁN & IN VÉ THÀNH CÔNG",
-                        "Hóa đơn " + invId + " đã được lưu vào hệ thống SQLite!\nVé xem phim và hóa đơn F&B đã được in tại quầy.",
+                        "Hóa đơn " + invId + " (Mã GD: " + payTxnId + ") đã được lưu thành công!" + ptsSummary + "\nVé xem phim và hóa đơn F&B đã được in tại quầy.",
                         ButtonStyle::Primary,
                         "Hoàn tất",
                         ""
@@ -1122,43 +1553,16 @@ void CinemaUIApp::setupSeatBookingView() {
         }
     });
 
-    btnPosPrintProforma = std::make_unique<RoundRectButton>(
-        "In vé thử / Giữ ghế",
-        sf::Vector2f(rightStartX + 14.f, 910.f),
-        sf::Vector2f(halfCashW, 34.f),
-        ButtonStyle::Secondary,
-        6.f
-    );
-    btnPosPrintProforma->setFontSize(Theme::scaleFont(15));
-    btnPosPrintProforma->setOnClick([this]() {
-        std::ofstream f("DATA/phieu_tam_tinh.txt");
-        if (f.is_open()) {
-            f << "==========================================\n";
-            f << "   BÁN VÉ - POS (QUẦY NHÂN VIÊN)          \n";
-            f << "   PHIẾU IN VÉ THỬ / GIỮ GHẾ TẠM TÍNH    \n";
-            f << "==========================================\n";
-            f << "Suất chiếu: " << currentShowtimeId << "\n";
-            f << "Số vé chọn: " << selectedSeatCodes.size() << " vé\n";
-            for (const auto& c : selectedSeatCodes) f << "  - Ghế: " << c << "\n";
-            f << "Tiền vé ghế: " << formatVND(posSeatTotal) << "\n";
-            f << "Tiền F&B: " << formatVND(posFnbTotal) << "\n";
-            if (posDiscountAmount > 0) f << "Ưu đãi Voucher (" << posVoucherCode << "): -" << formatVND(posDiscountAmount) << "\n";
-            f << "TỔNG CỘNG: " << formatVND(posGrandTotal) << "\n";
-            f.close();
-            if (confirmPopup) {
-                confirmPopup->show("IN VÉ THỬ & GIỮ GHẾ", "Đã xuất phiếu in vé thử và giữ chỗ tạm thời ra file DATA/phieu_tam_tinh.txt!", ButtonStyle::Primary, "Đóng", "");
-            }
-        }
-    });
+    btnPosPrintProforma.reset();
 
     btnPosCancel = std::make_unique<RoundRectButton>(
         "Hủy đơn",
-        sf::Vector2f(rightStartX + 14.f + halfCashW + 12.f, 910.f),
-        sf::Vector2f(halfCashW, 34.f),
+        sf::Vector2f(rightStartX + 14.f + 292.f + 12.f, 858.f),
+        sf::Vector2f(118.f, 44.f),
         ButtonStyle::Secondary,
-        6.f
+        8.f
     );
-    btnPosCancel->setFontSize(Theme::scaleFont(16));
+    btnPosCancel->setFontSize(Theme::scaleFont(15));
     btnPosCancel->setCustomColors(
         sf::Color(254, 226, 226),
         sf::Color(254, 202, 202),
@@ -1197,6 +1601,7 @@ void CinemaUIApp::setupSeatBookingView() {
 
 void CinemaUIApp::refreshSeatsForShowtime(const std::string& maSuatChieu) {
     currentSeats.clear();
+    currentSeatPricesById.clear();
     selectedSeatCodes.clear();
 
     if (maSuatChieu.empty()) {
@@ -1457,6 +1862,7 @@ void CinemaUIApp::refreshSeatsForShowtime(const std::string& maSuatChieu) {
             vs.size = sf::Vector2f(curW, seatH);
 
             currentSeats.push_back(vs);
+            currentSeatPricesById.emplace(vs.maGhe, vs.donGia);
             curX += curW + gapX;
         }
     }
@@ -2116,20 +2522,39 @@ void CinemaUIApp::renderSeatBookingView() {
     drawTxt("GHẾ ĐANG CHỌN (" + std::to_string(selectedSeatCodes.size()) + " VÉ)", rightStartX + 36.f, rc1Y + 12.f, 11, sf::Color(2, 132, 199), true);
     if (btnPosSeatClear) btnPosSeatClear->draw(window);
 
-    int maxSeatPages = std::max(1, (static_cast<int>(selectedSeatCodes.size()) + 1) / 2);
-    if (posSeatScrollPage >= maxSeatPages) posSeatScrollPage = maxSeatPages - 1;
-    if (posSeatScrollPage < 0) posSeatScrollPage = 0;
-    if (maxSeatPages > 1) {
-        drawTxt("◀", rightStartX + rightW - 74.f, rc1Y + 12.f, 11, sf::Color(2, 132, 199), true);
-        drawTxt(std::to_string(posSeatScrollPage + 1) + "/" + std::to_string(maxSeatPages), rightStartX + rightW - 56.f, rc1Y + 13.f, 10, sf::Color(100, 116, 139), false);
-        drawTxt("▶", rightStartX + rightW - 28.f, rc1Y + 12.f, 11, sf::Color(2, 132, 199), true);
-    }
+    // Helper for clipped scrolling sub-view within the current logical coordinate system
+    auto makeClippedView = [&](float cx, float cy, float cw, float ch) -> sf::View {
+        sf::View baseView = window.getView();
+        sf::Vector2f baseCenter = baseView.getCenter();
+        sf::Vector2f baseSize = baseView.getSize();
+        sf::FloatRect baseVp = baseView.getViewport();
+        float baseLeft = baseCenter.x - baseSize.x * 0.5f;
+        float baseTop = baseCenter.y - baseSize.y * 0.5f;
+        float vpLeft = baseVp.left + ((cx - baseLeft) / baseSize.x) * baseVp.width;
+        float vpTop = baseVp.top + ((cy - baseTop) / baseSize.y) * baseVp.height;
+        float vpW = (cw / baseSize.x) * baseVp.width;
+        float vpH = (ch / baseSize.y) * baseVp.height;
+        sf::View clipView(sf::FloatRect(cx, cy, cw, ch));
+        clipView.setViewport(sf::FloatRect(vpLeft, vpTop, vpW, vpH));
+        return clipView;
+    };
+
+    float seatClipY = rc1Y + 36.f;
+    float seatClipH = 92.f;
+    float seatRowH = 44.f;
+    float seatContentH = static_cast<float>(selectedSeatCodes.size()) * seatRowH;
+    float maxSeatScroll = std::max(0.f, seatContentH - seatClipH);
+    if (posSeatScrollOffset > maxSeatScroll) posSeatScrollOffset = maxSeatScroll;
+    if (posSeatScrollOffset < 0.f) posSeatScrollOffset = 0.f;
 
     if (!selectedSeatCodes.empty()) {
-        size_t startSeatIdx = static_cast<size_t>(posSeatScrollPage * 2);
-        size_t endSeatIdx = std::min(startSeatIdx + 2, selectedSeatCodes.size());
-        for (size_t i = startSeatIdx; i < endSeatIdx; ++i) {
-            float itemY = rc1Y + 38.f + static_cast<float>(i - startSeatIdx) * 44.f;
+        sf::View prevView = window.getView();
+        window.setView(makeClippedView(rightStartX + 10.f, seatClipY, rightW - 20.f, seatClipH));
+        float itemW = (maxSeatScroll > 0.f) ? (rightW - 36.f) : (rightW - 28.f);
+        for (size_t i = 0; i < selectedSeatCodes.size(); ++i) {
+            float itemY = rc1Y + 38.f + static_cast<float>(i) * seatRowH - posSeatScrollOffset;
+            if (itemY + 38.f < seatClipY - 4.f || itemY > seatClipY + seatClipH + 4.f) continue;
+
             std::string code = selectedSeatCodes[i];
             std::string sType = "VIP";
             double sPrice = 90000.0;
@@ -2144,14 +2569,13 @@ void CinemaUIApp::renderSeatBookingView() {
             RoundedRectRenderer::render(
                 window,
                 sf::Vector2f(rightStartX + 14.f, itemY),
-                sf::Vector2f(rightW - 28.f, 38.f),
+                sf::Vector2f(itemW, 38.f),
                 6.f,
                 sf::Color(248, 250, 252),
                 1.f,
                 sf::Color(226, 232, 240)
             );
 
-            // Seat code badge (E5, E6, etc.)
             sf::Color bFill = sf::Color(254, 243, 199);
             sf::Color bOut  = sf::Color(245, 158, 11);
             sf::Color bTxt  = sf::Color(180, 83, 9);
@@ -2161,7 +2585,7 @@ void CinemaUIApp::renderSeatBookingView() {
                 bOut  = sf::Color(56, 189, 248);
                 bTxt  = sf::Color(3, 105, 161);
                 typeLabelVN = "Ghế Thường";
-            } else if (sType == "Sweetbox") {
+            } else if (sType == "Sweetbox" || sType == "Couple") {
                 bFill = sf::Color(252, 231, 243);
                 bOut  = sf::Color(244, 114, 182);
                 bTxt  = sf::Color(190, 24, 93);
@@ -2173,12 +2597,20 @@ void CinemaUIApp::renderSeatBookingView() {
             drawCenteredTxt(code, rightStartX + 22.f + badgeW / 2.f, itemY + 19.f, 10, bTxt, true);
 
             drawTxt(typeLabelVN + " (" + curMovieShort + ")", rightStartX + 28.f + badgeW, itemY + 11.f, 11, sf::Color(51, 65, 85));
-            drawRightTxt(formatVND(sPrice), rightStartX + rightW - 42.f, itemY + 11.f, 11, sf::Color(15, 23, 42), true);
-            drawCenteredTxt("×", rightStartX + rightW - 26.f, itemY + 19.f, 14, sf::Color(148, 163, 184), true);
+            drawRightTxt(formatVND(sPrice), rightStartX + 14.f + itemW - 28.f, itemY + 11.f, 11, sf::Color(15, 23, 42), true);
+            drawCenteredTxt("×", rightStartX + 14.f + itemW - 12.f, itemY + 19.f, 14, sf::Color(148, 163, 184), true);
         }
-        if (selectedSeatCodes.size() > 2) {
-            drawTxt("Trang " + std::to_string(posSeatScrollPage + 1) + "/" + std::to_string(maxSeatPages) + " (" + std::to_string(selectedSeatCodes.size()) + " ghế)", rightStartX + 18.f, rc1Y + 136.f, 10, sf::Color(100, 116, 139));
-            drawTxt("[Xóa ghế hiển thị]", rightStartX + 120.f, rc1Y + 136.f, 10, sf::Color(239, 68, 68), true);
+        window.setView(prevView);
+
+        // Subtle vertical scrollbar when overflowing
+        if (maxSeatScroll > 0.f) {
+            float sbX = rightStartX + rightW - 14.f;
+            float sbTrackH = seatClipH - 4.f;
+            float sbThumbH = std::max(22.f, sbTrackH * (seatClipH / seatContentH));
+            float sbThumbY = seatClipY + 2.f + (posSeatScrollOffset / maxSeatScroll) * (sbTrackH - sbThumbH);
+            RoundedRectRenderer::render(window, sf::Vector2f(sbX, seatClipY + 2.f), sf::Vector2f(4.f, sbTrackH), 2.f, sf::Color(241, 245, 249));
+            RoundedRectRenderer::render(window, sf::Vector2f(sbX, sbThumbY), sf::Vector2f(4.f, sbThumbH), 2.f, sf::Color(148, 163, 184));
+            drawTxt("Cuộn để xem (" + std::to_string(selectedSeatCodes.size()) + " ghế)", rightStartX + 14.f, rc1Y + 136.f, 10, sf::Color(100, 116, 139));
         }
     } else {
         RoundedRectRenderer::render(
@@ -2236,25 +2668,27 @@ void CinemaUIApp::renderSeatBookingView() {
         }
     }
 
-    int maxFnbPages = std::max(1, (static_cast<int>(groupedFnb.size()) + 1) / 2);
-    if (posFnbScrollPage >= maxFnbPages) posFnbScrollPage = maxFnbPages - 1;
-    if (posFnbScrollPage < 0) posFnbScrollPage = 0;
-    if (maxFnbPages > 1) {
-        drawTxt("◀", rightStartX + rightW - 74.f, rc2Y + 11.f, 12, sf::Color(194, 65, 12), true);
-        drawTxt(std::to_string(posFnbScrollPage + 1) + "/" + std::to_string(maxFnbPages), rightStartX + rightW - 56.f, rc2Y + 12.f, 10, sf::Color(100, 116, 139), false);
-        drawTxt("▶", rightStartX + rightW - 28.f, rc2Y + 11.f, 12, sf::Color(194, 65, 12), true);
-    }
+    float fnbClipY = rc2Y + 36.f;
+    float fnbClipH = 82.f;
+    float fnbRowH = 42.f;
+    float fnbContentH = (groupedFnb.size() == 1) ? 54.f : static_cast<float>(groupedFnb.size()) * fnbRowH;
+    float maxFnbScroll = std::max(0.f, fnbContentH - fnbClipH);
+    if (posFnbScrollOffset > maxFnbScroll) posFnbScrollOffset = maxFnbScroll;
+    if (posFnbScrollOffset < 0.f) posFnbScrollOffset = 0.f;
 
     if (!groupedFnb.empty()) {
-        size_t startFnbIdx = static_cast<size_t>(posFnbScrollPage * 2);
-        size_t endFnbIdx = std::min(startFnbIdx + 2, groupedFnb.size());
-        for (size_t i = startFnbIdx; i < endFnbIdx; ++i) {
-            float fy = rc2Y + 38.f + static_cast<float>(i - startFnbIdx) * 42.f;
+        sf::View prevView = window.getView();
+        window.setView(makeClippedView(rightStartX + 10.f, fnbClipY, rightW - 20.f, fnbClipH));
+        float fnbItemW = (maxFnbScroll > 0.f) ? (rightW - 36.f) : (rightW - 28.f);
+        for (size_t i = 0; i < groupedFnb.size(); ++i) {
+            float fy = rc2Y + 38.f + static_cast<float>(i) * fnbRowH - posFnbScrollOffset;
             float boxH = (groupedFnb.size() == 1) ? 54.f : 38.f;
+            if (fy + boxH < fnbClipY - 4.f || fy > fnbClipY + fnbClipH + 4.f) continue;
+
             RoundedRectRenderer::render(
                 window,
                 sf::Vector2f(rightStartX + 14.f, fy),
-                sf::Vector2f(rightW - 28.f, boxH),
+                sf::Vector2f(fnbItemW, boxH),
                 6.f,
                 sf::Color(248, 250, 252),
                 1.f,
@@ -2262,12 +2696,19 @@ void CinemaUIApp::renderSeatBookingView() {
             );
             std::string titleLine = std::to_string(groupedFnb[i].qty) + "x " + groupedFnb[i].name;
             drawTxt(titleLine, rightStartX + 22.f, fy + (boxH - 16.f) * 0.5f, 11, sf::Color(15, 23, 42), true);
-            drawRightTxt(formatVND(groupedFnb[i].total), rightStartX + rightW - 42.f, fy + (boxH - 16.f) * 0.5f, 11, sf::Color(15, 23, 42), true);
-            drawCenteredTxt("×", rightStartX + rightW - 26.f, fy + boxH * 0.5f, 14, sf::Color(148, 163, 184), true);
+            drawRightTxt(formatVND(groupedFnb[i].total), rightStartX + 14.f + fnbItemW - 28.f, fy + (boxH - 16.f) * 0.5f, 11, sf::Color(15, 23, 42), true);
+            drawCenteredTxt("×", rightStartX + 14.f + fnbItemW - 12.f, fy + boxH * 0.5f, 14, sf::Color(148, 163, 184), true);
         }
-        if (groupedFnb.size() > 2) {
-            drawTxt("Trang " + std::to_string(posFnbScrollPage + 1) + "/" + std::to_string(maxFnbPages) + " (" + std::to_string(groupedFnb.size()) + " món)", rightStartX + 18.f, rc2Y + 124.f, 10, sf::Color(100, 116, 139));
-            drawTxt("[Xóa món hiển thị]", rightStartX + 120.f, rc2Y + 124.f, 10, sf::Color(239, 68, 68), true);
+        window.setView(prevView);
+
+        if (maxFnbScroll > 0.f) {
+            float sbX = rightStartX + rightW - 14.f;
+            float sbTrackH = fnbClipH - 4.f;
+            float sbThumbH = std::max(20.f, sbTrackH * (fnbClipH / fnbContentH));
+            float sbThumbY = fnbClipY + 2.f + (posFnbScrollOffset / maxFnbScroll) * (sbTrackH - sbThumbH);
+            RoundedRectRenderer::render(window, sf::Vector2f(sbX, fnbClipY + 2.f), sf::Vector2f(4.f, sbTrackH), 2.f, sf::Color(241, 245, 249));
+            RoundedRectRenderer::render(window, sf::Vector2f(sbX, sbThumbY), sf::Vector2f(4.f, sbThumbH), 2.f, sf::Color(148, 163, 184));
+            drawTxt("Cuộn để xem (" + std::to_string(groupedFnb.size()) + " món)", rightStartX + 14.f, rc2Y + 124.f, 10, sf::Color(100, 116, 139));
         }
     } else {
         RoundedRectRenderer::render(
@@ -2320,7 +2761,9 @@ void CinemaUIApp::renderSeatBookingView() {
 
     if (btnPosOpenPointsModal) {
         bool canRedeem = (!posMemberId.empty() && posMemberPoints > 0);
-        btnPosOpenPointsModal->setEnabled(canRedeem);
+        if (btnPosOpenPointsModal->isEnabled() != canRedeem) {
+            btnPosOpenPointsModal->setEnabled(canRedeem);
+        }
         if (canRedeem) {
             btnPosOpenPointsModal->setCustomColors(
                 posRedeemedPoints > 0 ? sf::Color(220, 252, 231) : sf::Color(254, 243, 199),
@@ -2354,8 +2797,7 @@ void CinemaUIApp::renderSeatBookingView() {
     float sumStartY = divY + 8.f;
     float grandY = sumStartY + 66.f + ptsRowH;
     float checkoutY = grandY + 34.f;
-    float subBtnsY = checkoutY + 50.f;
-    float rc4H = (subBtnsY + 46.f) - rc4Y;
+    float rc4H = (checkoutY + 56.f) - rc4Y;
 
     RoundedRectRenderer::render(
         window,
@@ -2463,18 +2905,19 @@ void CinemaUIApp::renderSeatBookingView() {
     drawTxt("TỔNG CỘNG:", rightStartX + 14.f, grandY + 4.f, 13, sf::Color(15, 23, 42), true);
     drawRightTxt(formatVND(posGrandTotal), rightStartX + rightW - 14.f, grandY - 2.f, 18, sf::Color(5, 150, 105), true);
 
-    // Sync Checkout & Sub-buttons Y positions dynamically (collapses gap when QR/CARD selected)
-    float halfActW = (rightW - 28.f - 12.f) * 0.5f;
+    // Sync Checkout (prominent, wider) & Cancel (compact) side-by-side on the action row
+    float actTotalW = rightW - 28.f;
+    float cancelW = 118.f;
+    float actGap = 12.f;
+    float checkoutW = actTotalW - cancelW - actGap;
     if (btnPosCheckout) {
         btnPosCheckout->setPosition(sf::Vector2f(rightStartX + 14.f, checkoutY));
+        btnPosCheckout->setSize(sf::Vector2f(checkoutW, 44.f));
         btnPosCheckout->draw(window);
     }
-    if (btnPosPrintProforma) {
-        btnPosPrintProforma->setPosition(sf::Vector2f(rightStartX + 14.f, subBtnsY));
-        btnPosPrintProforma->draw(window);
-    }
     if (btnPosCancel) {
-        btnPosCancel->setPosition(sf::Vector2f(rightStartX + 14.f + halfActW + 12.f, subBtnsY));
+        btnPosCancel->setPosition(sf::Vector2f(rightStartX + 14.f + checkoutW + actGap, checkoutY));
+        btnPosCancel->setSize(sf::Vector2f(cancelW, 44.f));
         btnPosCancel->draw(window);
     }
 

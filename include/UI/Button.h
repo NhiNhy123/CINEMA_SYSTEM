@@ -44,6 +44,7 @@ public:
     virtual void setFont(const sf::Font& f) { font = &f; }
     virtual void setFontSize(unsigned int sz) { fontSize = sz; }
     virtual void setEnabled(bool en) {
+        if (enabled == en) return;
         enabled = en;
         state = en ? ButtonState::Normal : ButtonState::Disabled;
     }

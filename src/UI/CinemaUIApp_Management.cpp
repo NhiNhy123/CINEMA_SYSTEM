@@ -5357,6 +5357,45 @@ std::vector<int> CinemaUIApp::getFilteredAccountIndices() const {
     return indices;
 }
 
+static std::string generateUniqueAccountId(const std::vector<StaffAccountInfo>& list) {
+    int maxNum = 0;
+    for (const auto& st : list) {
+        const std::string& id = st.maNguoiDung;
+        if (id.size() >= 2 && (id[0] == 'U' || id[0] == 'u')) {
+            bool allDigits = true;
+            for (size_t i = 1; i < id.size(); ++i) {
+                if (!std::isdigit(static_cast<unsigned char>(id[i]))) {
+                    allDigits = false;
+                    break;
+                }
+            }
+            if (allDigits) {
+                try {
+                    int val = std::stoi(id.substr(1));
+                    if (val > maxNum) maxNum = val;
+                } catch (...) {}
+            }
+        }
+    }
+    int cand = maxNum + 1;
+    while (true) {
+        std::ostringstream oss;
+        oss << "U" << std::setw(3) << std::setfill('0') << cand;
+        std::string candId = oss.str();
+        bool exists = false;
+        for (const auto& st : list) {
+            std::string ex = st.maNguoiDung;
+            std::transform(ex.begin(), ex.end(), ex.begin(), ::toupper);
+            if (ex == candId) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) return candId;
+        cand++;
+    }
+}
+
 void CinemaUIApp::syncAccountSelectionToForm(int idx) {
     if (idx >= 0 && idx < static_cast<int>(staffUserList.size())) {
         selectedAccountRowIdx = idx;
@@ -5370,7 +5409,7 @@ void CinemaUIApp::syncAccountSelectionToForm(int idx) {
         }
     } else {
         selectedAccountRowIdx = -1;
-        if (inputAccountEmployeeId) inputAccountEmployeeId->setText("");
+        if (inputAccountEmployeeId) inputAccountEmployeeId->setText(generateUniqueAccountId(staffUserList));
         if (inputAccountFullName) inputAccountFullName->setText("");
         if (inputAccountUsername) inputAccountUsername->setText("");
         if (inputAccountPassword) inputAccountPassword->setText("123456");
@@ -5396,7 +5435,7 @@ void CinemaUIApp::setupAccountsView() {
     btnAccountExport.reset();
 
     btnAccountNew = std::unique_ptr<RoundRectButton>(new RoundRectButton(
-        "     + Cấp Tài Khoản Mới", sf::Vector2f(1486.f, 66.f), sf::Vector2f(198.f, 38.f),
+        "     + Cấp Tài Khoản Mới", sf::Vector2f(1470.f, 67.f), sf::Vector2f(198.f, 38.f),
         ButtonStyle::Primary, 8.f
     ));
     btnAccountNew->setCustomColors(sf::Color(2, 132, 199), sf::Color(3, 105, 161), sf::Color(7, 89, 133), sf::Color(2, 132, 199));
@@ -5509,6 +5548,20 @@ void CinemaUIApp::setupAccountsView() {
         {"Quản trị viên (Toàn quyền rạp)", "Nhân viên bán vé (POS & Quầy)"}, 0
     ));
     accountRoleDropdown->setLightStyle(true);
+    accountRoleDropdown->setOnSelect([this](int idx, const std::string&) {
+        if (selectedAccountRowIdx >= 0 && selectedAccountRowIdx < static_cast<int>(staffUserList.size())) {
+            const auto& st = staffUserList[selectedAccountRowIdx];
+            bool isSelfAdmin = (st.vaiTro == "Admin") &&
+                               ((!currentUserId.empty() && st.maNguoiDung == currentUserId) ||
+                                (!currentUserName.empty() && st.taiKhoan == currentUserName));
+            if (isSelfAdmin && idx != 0) {
+                if (accountRoleDropdown) accountRoleDropdown->setSelectedIndex(0);
+                if (confirmPopup) {
+                    confirmPopup->show("KHÔNG THỂ ĐỔI VAI TRÒ", "Tài khoản Admin đang đăng nhập không được phép đổi vai trò của chính mình thành Staff!", ButtonStyle::Danger, "Đóng", "");
+                }
+            }
+        }
+    });
 
     // Action Buttons (uniform 2x2 grid: 212x40, 12px horizontal & vertical gaps)
     btnAccountSave = std::unique_ptr<RoundRectButton>(new RoundRectButton(
@@ -5538,12 +5591,23 @@ void CinemaUIApp::setupAccountsView() {
             }
 
             auto& st = staffUserList[selectedAccountRowIdx];
+            std::string newRole = (accountRoleDropdown && accountRoleDropdown->getSelectedIndex() == 0) ? "Admin" : "Staff";
+            bool isSelfAdmin = (st.vaiTro == "Admin") &&
+                               ((!currentUserId.empty() && st.maNguoiDung == currentUserId) ||
+                                (!currentUserName.empty() && st.taiKhoan == currentUserName));
+            if (isSelfAdmin && newRole != "Admin") {
+                if (accountRoleDropdown) accountRoleDropdown->setSelectedIndex(0);
+                if (confirmPopup) {
+                    confirmPopup->show("KHÔNG THỂ ĐỔI VAI TRÒ", "Tài khoản Admin đang đăng nhập không được phép đổi vai trò của chính mình thành Staff!", ButtonStyle::Danger, "Đóng", "");
+                }
+                return;
+            }
             if (!fullName.empty()) st.hoTen = fullName;
             st.taiKhoan = u;
             if (!p.empty() && p != "••••••••••••") {
                 st.matKhau = p;
             }
-            st.vaiTro = (accountRoleDropdown && accountRoleDropdown->getSelectedIndex() == 0) ? "Admin" : "Staff";
+            st.vaiTro = newRole;
 
             saveStaffUsersToDatabase();
             ActivityLog::ghiNhan(currentUserId, currentUserRole, "CAP_NHAT_TAI_KHOAN", "Cập nhật tài khoản cho NV: " + st.maNguoiDung + " (" + u + ")");
@@ -5560,7 +5624,19 @@ void CinemaUIApp::setupAccountsView() {
                     return;
                 }
             }
-            std::string newId = enteredId.empty() ? generateNextStaffId() : enteredId;
+            size_t idStart = enteredId.find_first_not_of(" \t\r\n");
+            std::string trimmedId = (idStart != std::string::npos) ? enteredId.substr(idStart, enteredId.find_last_not_of(" \t\r\n") - idStart + 1) : "";
+            std::string newId = trimmedId.empty() ? generateUniqueAccountId(staffUserList) : trimmedId;
+            for (const auto& existing : staffUserList) {
+                std::string exUp = existing.maNguoiDung;
+                std::string newUp = newId;
+                std::transform(exUp.begin(), exUp.end(), exUp.begin(), ::toupper);
+                std::transform(newUp.begin(), newUp.end(), newUp.begin(), ::toupper);
+                if (exUp == newUp) {
+                    if (confirmPopup) confirmPopup->show("TRÙNG MÃ TÀI KHOẢN", "Mã tài khoản '" + newId + "' đã tồn tại trên hệ thống!", ButtonStyle::Danger, "Đóng", "");
+                    return;
+                }
+            }
             StaffAccountInfo newAcc;
             newAcc.maNguoiDung = newId;
             newAcc.hoTen = fullName;
@@ -5573,6 +5649,7 @@ void CinemaUIApp::setupAccountsView() {
             staffUserList.push_back(newAcc);
             saveStaffUsersToDatabase();
             selectedAccountRowIdx = static_cast<int>(staffUserList.size()) - 1;
+            if (inputAccountEmployeeId) inputAccountEmployeeId->setText(newId);
             refreshAccountEmployeeDropdown();
             ActivityLog::ghiNhan(currentUserId, currentUserRole, "CAP_TAI_KHOAN_MOI", "Cấp tài khoản mới: " + newId + " (" + u + ")");
             if (confirmPopup) confirmPopup->show("CẤP TÀI KHOẢN THÀNH CÔNG", "Đã cấp mới tài khoản [" + u + "] cho " + fullName + " (" + newId + ")!", ButtonStyle::Primary, "Đóng", "");
@@ -5747,9 +5824,25 @@ void CinemaUIApp::renderAccountsView() {
     }
 
     // =========================================================================
-    // 2. PAGE HEADER (y = 60..112)
+    // 2. PAGE HEADER CARD (y = 58..114, synchronized white card frame)
     // =========================================================================
-    drawTxt("QUẢN LÝ TÀI KHOẢN", leftColX, 70.f, 22, sf::Color(15, 23, 42), true, false, 300.f);
+    RoundedRectRenderer::render(
+        window,
+        sf::Vector2f(leftColX, 58.f),
+        sf::Vector2f(pageRight - leftColX, 56.f),
+        12.f,
+        sf::Color::White,
+        1.f,
+        sf::Color(226, 232, 240)
+    );
+    {
+        sf::Text hdrTitle(toSfString("QUẢN LÝ TÀI KHOẢN"), Theme::FontPrimary, scaleAccFont(20));
+        hdrTitle.setStyle(sf::Text::Bold);
+        hdrTitle.setFillColor(sf::Color(15, 23, 42));
+        sf::FloatRect hb = hdrTitle.getLocalBounds();
+        hdrTitle.setPosition(std::round(leftColX + 20.f), std::round(58.f + (56.f - hb.height) * 0.5f - hb.top));
+        window.draw(hdrTitle);
+    }
 
     if (btnAccountNew) {
         btnAccountNew->draw(window);

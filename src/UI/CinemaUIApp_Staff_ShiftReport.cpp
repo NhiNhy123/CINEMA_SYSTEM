@@ -140,6 +140,14 @@ struct AdminTopFnbStat {
     std::string name;
 };
 
+struct AdminVoucherStat {
+    std::string maKhuyenMai;
+    std::string maCode;
+    std::string tenKhuyenMai;
+    long long tienGiam = 0;
+    int soLuot = 0;
+};
+
 struct AdminShiftProfile {
     std::string maCa;
     std::string tenCa;
@@ -167,6 +175,12 @@ struct AdminShiftProfile {
     int soComboMonLe = 0;
     long long voucherGiamGia = 0;
     int soLuotVoucher = 0;
+    bool voucherDataVerified = false;
+    long long tienGocTong = 0;
+    int soDiemQuyDoiTong = 0;
+    long long tienGiamDiemTong = 0;
+    long long doanhThuNguon = 0;
+    bool coDuLieuNguon = false;
     long long tienMatHT = 0;
     long long tienMatThucTe = 0;
     long long quetQrHT = 0;
@@ -177,6 +191,7 @@ struct AdminShiftProfile {
     int soGdCard = 0;
     std::vector<AdminShiftMovieStat> mvStats;
     std::vector<AdminTopFnbStat> topFnbs;
+    std::vector<AdminVoucherStat> vouchers;
 };
 
 static int parseTimeSeconds(const std::string& tStr, int defaultSec = 0) {
@@ -357,6 +372,34 @@ static bool verifyAdminManagerPin(const std::string& pin, std::string& outError)
     return valid;
 }
 
+static std::vector<std::string> loadHandoverStaffOptionsFromDB() {
+    std::vector<std::string> opts;
+    sqlite3* dbConn = nullptr;
+    if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK && dbConn) {
+        sqlite3_stmt* stmt = nullptr;
+        const char* q =
+            "SELECT maNguoiDung, hoTen FROM users "
+            "WHERE vaiTro = 'Staff' "
+            "  AND COALESCE(trangThaiLamViec, '') != 'DaNghi' "
+            "  AND COALESCE(trangThaiTaiKhoan, 'HoatDong') != 'BiKhoa' "
+            "ORDER BY maNguoiDung ASC;";
+        if (sqlite3_prepare_v2(dbConn, q, -1, &stmt, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(stmt) == SQLITE_ROW) {
+                const char* cId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+                const char* cName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+                std::string id = cId ? cId : "";
+                std::string nm = cName ? cName : "";
+                if (!id.empty() && !nm.empty()) {
+                    opts.push_back(nm + " (" + id + ")");
+                }
+            }
+            sqlite3_finalize(stmt);
+        }
+        sqlite3_close(dbConn);
+    }
+    return opts;
+}
+
 static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB(std::string& outError) {
     outError.clear();
     std::vector<AdminShiftProfile> result;
@@ -462,17 +505,68 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB(std::string& 
         }
     }
 
-    // Load all valid invoices once
+    // Load all valid paid invoices once
     struct RawInv {
         std::string maHD, maNV, dateStr, timeStr, method, maCa;
+        std::string maKhuyenMai, tenVoucher;
         long long tongTien = 0;
+        long long tienGiamVoucher = 0;
+        long long tienGoc = 0;
+        int soDiemQuyDoi = 0;
+        long long tienGiamDiem = 0;
         int timeSec = 0;
     };
     std::vector<RawInv> allInvs;
     {
+        bool hasTenVoucherCol = false;
+        bool hasSnapshotCols = false;
+        sqlite3_stmt* colStmt = nullptr;
+        if (sqlite3_prepare_v2(dbConn, "PRAGMA table_info(invoices);", -1, &colStmt, nullptr) == SQLITE_OK) {
+            bool hasGoc = false, hasDiem = false, hasGiamDiem = false;
+            while (sqlite3_step(colStmt) == SQLITE_ROW) {
+                const char* cn = reinterpret_cast<const char*>(sqlite3_column_text(colStmt, 1));
+                if (!cn) continue;
+                std::string s(cn);
+                if (s == "tenVoucher") hasTenVoucherCol = true;
+                else if (s == "tienGoc") hasGoc = true;
+                else if (s == "soDiemQuyDoi") hasDiem = true;
+                else if (s == "tienGiamDiem") hasGiamDiem = true;
+            }
+            hasSnapshotCols = hasGoc && hasDiem && hasGiamDiem;
+            sqlite3_finalize(colStmt);
+        }
+
+        bool hasShiftLinksTable = false;
+        {
+            sqlite3_stmt* tblStmt = nullptr;
+            if (sqlite3_prepare_v2(dbConn, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shift_invoice_links';", -1, &tblStmt, nullptr) == SQLITE_OK) {
+                if (sqlite3_step(tblStmt) == SQLITE_ROW) hasShiftLinksTable = true;
+                sqlite3_finalize(tblStmt);
+            }
+        }
+
         sqlite3_stmt* stmt = nullptr;
-        const char* q = "SELECT maHoaDon, maNhanVien, thoiGianLap, tongTien, hinhThucThanhToan, maCa FROM invoices WHERE trangThaiThanhToan != 'DaHuy';";
-        if (sqlite3_prepare_v2(dbConn, q, -1, &stmt, nullptr) == SQLITE_OK) {
+        std::string qStr;
+        if (hasShiftLinksTable) {
+            qStr = "SELECT i.maHoaDon, i.maNhanVien, i.thoiGianLap, i.tongTien, i.hinhThucThanhToan, l.maCa, "
+                   "COALESCE(i.maKhuyenMai,''), COALESCE(CAST(i.tienGiamVoucher AS INTEGER),0), ";
+            qStr += hasTenVoucherCol ? "COALESCE(i.tenVoucher,''), " : "'', ";
+            qStr += hasSnapshotCols
+                ? "COALESCE(CAST(i.tienGoc AS INTEGER),0), COALESCE(CAST(i.soDiemQuyDoi AS INTEGER),0), COALESCE(CAST(i.tienGiamDiem AS INTEGER),0) "
+                : "0, 0, 0 ";
+            qStr += "FROM shift_invoice_links l "
+                    "INNER JOIN invoices i ON i.maHoaDon = l.maHoaDon "
+                    "WHERE i.trangThaiThanhToan IN ('DaThanhToan', 'DaTra');";
+        } else {
+            qStr = "SELECT maHoaDon, maNhanVien, thoiGianLap, tongTien, hinhThucThanhToan, maCa, "
+                   "COALESCE(maKhuyenMai,''), COALESCE(CAST(tienGiamVoucher AS INTEGER),0), ";
+            qStr += hasTenVoucherCol ? "COALESCE(tenVoucher,''), " : "'', ";
+            qStr += hasSnapshotCols
+                ? "COALESCE(CAST(tienGoc AS INTEGER),0), COALESCE(CAST(soDiemQuyDoi AS INTEGER),0), COALESCE(CAST(tienGiamDiem AS INTEGER),0) "
+                : "0, 0, 0 ";
+            qStr += "FROM invoices WHERE trangThaiThanhToan IN ('DaThanhToan', 'DaTra');";
+        }
+        if (sqlite3_prepare_v2(dbConn, qStr.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
             while (sqlite3_step(stmt) == SQLITE_ROW) {
                 auto colStr = [&](int c) -> std::string {
                     const char* pStr = reinterpret_cast<const char*>(sqlite3_column_text(stmt, c));
@@ -494,9 +588,125 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB(std::string& 
                 try { inv.tongTien = std::stoll(colStr(3)); } catch (...) { inv.tongTien = 0; }
                 inv.method = colStr(4);
                 inv.maCa = colStr(5);
+                inv.maKhuyenMai = colStr(6);
+                try { inv.tienGiamVoucher = std::stoll(colStr(7)); } catch (...) { inv.tienGiamVoucher = 0; }
+                inv.tenVoucher = colStr(8);
+                inv.tienGoc = sqlite3_column_int64(stmt, 9);
+                inv.soDiemQuyDoi = sqlite3_column_int(stmt, 10);
+                inv.tienGiamDiem = sqlite3_column_int64(stmt, 11);
                 allInvs.push_back(inv);
             }
             sqlite3_finalize(stmt);
+        }
+    }
+
+    struct PromoRuleInfo {
+        std::string tenKhuyenMai;
+        std::string maCode;
+        double phanTramGiam = 0.0;
+        long long mucGiamToiDa = 0;
+    };
+    std::map<std::string, PromoRuleInfo> promotionInfoById;
+    {
+        sqlite3_stmt* promoStmt = nullptr;
+        if (sqlite3_prepare_v2(dbConn,
+            "SELECT maKhuyenMai, COALESCE(tenKhuyenMai,''), COALESCE(maCode,''), "
+            "COALESCE(phanTramGiam,0), COALESCE(CAST(mucGiamToiDa AS INTEGER),0) FROM promotions;",
+            -1, &promoStmt, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(promoStmt) == SQLITE_ROW) {
+                const char* cId = reinterpret_cast<const char*>(sqlite3_column_text(promoStmt, 0));
+                const char* cName = reinterpret_cast<const char*>(sqlite3_column_text(promoStmt, 1));
+                const char* cCode = reinterpret_cast<const char*>(sqlite3_column_text(promoStmt, 2));
+                std::string id = cId ? cId : "";
+                if (!id.empty()) {
+                    PromoRuleInfo info;
+                    info.tenKhuyenMai = cName ? cName : "";
+                    info.maCode = cCode ? cCode : "";
+                    info.phanTramGiam = sqlite3_column_double(promoStmt, 3);
+                    info.mucGiamToiDa = sqlite3_column_int64(promoStmt, 4);
+                    promotionInfoById[id] = info;
+                }
+            }
+            sqlite3_finalize(promoStmt);
+        }
+    }
+
+    struct VoucherUsageRow {
+        std::string maKhuyenMai;
+        std::string tenKhuyenMai;
+        std::string maCode;
+        long long soTienGiam = 0;
+    };
+    bool hasVoucherUsageTable = false;
+    std::map<std::string, std::vector<VoucherUsageRow> > voucherUsageByInvoice;
+    {
+        sqlite3_stmt* tblStmt = nullptr;
+        if (sqlite3_prepare_v2(dbConn, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='invoice_voucher_usage';", -1, &tblStmt, nullptr) == SQLITE_OK) {
+            if (sqlite3_step(tblStmt) == SQLITE_ROW) hasVoucherUsageTable = true;
+            sqlite3_finalize(tblStmt);
+        }
+        if (hasVoucherUsageTable) {
+            sqlite3_stmt* vuStmt = nullptr;
+            const char* qVu =
+                "SELECT u.maHoaDon, u.maKhuyenMai, CAST(u.soTienGiam AS INTEGER), "
+                "COALESCE(p.tenKhuyenMai, ''), COALESCE(p.maCode, '') "
+                "FROM invoice_voucher_usage u "
+                "INNER JOIN invoices i ON i.maHoaDon = u.maHoaDon "
+                "LEFT JOIN promotions p ON p.maKhuyenMai = u.maKhuyenMai "
+                "WHERE i.trangThaiThanhToan IN ('DaThanhToan', 'DaTra');";
+            if (sqlite3_prepare_v2(dbConn, qVu, -1, &vuStmt, nullptr) == SQLITE_OK) {
+                while (sqlite3_step(vuStmt) == SQLITE_ROW) {
+                    auto colStr = [&](int c) -> std::string {
+                        const char* pStr = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, c));
+                        return pStr ? std::string(pStr) : "";
+                    };
+                    std::string hdId = colStr(0);
+                    VoucherUsageRow row;
+                    row.maKhuyenMai = colStr(1);
+                    row.soTienGiam = sqlite3_column_int64(vuStmt, 2);
+                    row.tenKhuyenMai = colStr(3);
+                    row.maCode = colStr(4);
+                    if (!hdId.empty() && !row.maKhuyenMai.empty() && row.soTienGiam > 0) {
+                        voucherUsageByInvoice[hdId].push_back(row);
+                    }
+                }
+                sqlite3_finalize(vuStmt);
+            }
+        }
+    }
+
+    struct PointRedemptionRow {
+        int soDiemDaDung = 0;
+        long long soTienGiam = 0;
+    };
+    bool hasPointRedemptionTable = false;
+    std::map<std::string, PointRedemptionRow> pointRedemptionByInvoice;
+    {
+        sqlite3_stmt* tblStmt = nullptr;
+        if (sqlite3_prepare_v2(dbConn, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='invoice_point_redemptions';", -1, &tblStmt, nullptr) == SQLITE_OK) {
+            if (sqlite3_step(tblStmt) == SQLITE_ROW) hasPointRedemptionTable = true;
+            sqlite3_finalize(tblStmt);
+        }
+        if (hasPointRedemptionTable) {
+            sqlite3_stmt* prStmt = nullptr;
+            const char* qPr =
+                "SELECT r.maHoaDon, r.soDiemDaDung, CAST(r.soTienGiam AS INTEGER) "
+                "FROM invoice_point_redemptions r "
+                "INNER JOIN invoices i ON i.maHoaDon = r.maHoaDon "
+                "WHERE i.trangThaiThanhToan IN ('DaThanhToan', 'DaTra');";
+            if (sqlite3_prepare_v2(dbConn, qPr, -1, &prStmt, nullptr) == SQLITE_OK) {
+                while (sqlite3_step(prStmt) == SQLITE_ROW) {
+                    const char* cHd = reinterpret_cast<const char*>(sqlite3_column_text(prStmt, 0));
+                    std::string hdId = cHd ? cHd : "";
+                    if (!hdId.empty()) {
+                        PointRedemptionRow r;
+                        r.soDiemDaDung = std::max(0, sqlite3_column_int(prStmt, 1));
+                        r.soTienGiam = std::max(0LL, sqlite3_column_int64(prStmt, 2));
+                        pointRedemptionByInvoice[hdId] = r;
+                    }
+                }
+                sqlite3_finalize(prStmt);
+            }
         }
     }
 
@@ -524,21 +734,31 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB(std::string& 
         if (endSec < startSec) endSec = 24 * 3600 - 1;
 
         std::vector<std::string> matchedInvIds;
+        std::vector<const RawInv*> matchedInvs;
         long long invCash = 0, invQr = 0, invCard = 0;
         int qrCnt = 0, cardCnt = 0;
+        p.voucherGiamGia = 0;
+        p.soLuotVoucher = 0;
+        p.voucherDataVerified = true;
+        std::map<std::string, AdminVoucherStat> voucherAgg;
 
         for (const auto& inv : allInvs) {
-            bool match = false;
-            if (!inv.maCa.empty() && !sr.maCa.empty() && inv.maCa == sr.maCa) {
-                match = true;
-            } else if (inv.dateStr == sr.ngayLam && staffIdMatches(inv.maNV, sr.maNV)) {
-                if (inv.timeSec >= startSec && inv.timeSec <= endSec + 300) {
-                    match = true;
-                }
-            }
+            bool match = (!inv.maCa.empty() && !sr.maCa.empty() && inv.maCa == sr.maCa);
             if (!match) continue;
 
             matchedInvIds.push_back(inv.maHD);
+            matchedInvs.push_back(&inv);
+            p.tienGocTong += inv.tienGoc;
+            if (hasPointRedemptionTable) {
+                auto prIt = pointRedemptionByInvoice.find(inv.maHD);
+                if (prIt != pointRedemptionByInvoice.end()) {
+                    p.soDiemQuyDoiTong += prIt->second.soDiemDaDung;
+                    p.tienGiamDiemTong += prIt->second.soTienGiam;
+                }
+            } else {
+                p.soDiemQuyDoiTong += std::max(0, inv.soDiemQuyDoi);
+                p.tienGiamDiemTong += std::max(0LL, inv.tienGiamDiem);
+            }
             if (inv.method == "QueQR" || inv.method == "QR_PAY") {
                 invQr += inv.tongTien;
                 qrCnt++;
@@ -552,31 +772,36 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB(std::string& 
 
         p.tongLuotGD = static_cast<int>(matchedInvIds.size());
 
-        // Payment breakdown: strictly consistent with p.tongDoanhThu & p.tienThucTe
-        p.quetQrHT = std::min(std::max(0LL, p.tongDoanhThu), invQr);
-        p.soGdQR = qrCnt;
-
-        p.caThePosHT = std::min(std::max(0LL, p.tongDoanhThu - p.quetQrHT), invCard);
-        p.soGdCard = cardCnt;
-
-        p.tienMatHT = std::max(0LL, p.tongDoanhThu - p.quetQrHT - p.caThePosHT);
-
-        if (p.tienThucTe >= p.quetQrHT + p.caThePosHT) {
-            p.quetQrThucTe = p.quetQrHT;
-            p.caThePosThucTe = p.caThePosHT;
-            p.tienMatThucTe = p.tienThucTe - p.quetQrThucTe - p.caThePosThucTe;
+        // Revenue comes only from invoices explicitly linked to this shift.
+        p.doanhThuNguon = invCash + invQr + invCard;
+        p.coDuLieuNguon = !matchedInvIds.empty();
+        if (p.coDuLieuNguon) {
+            p.tongDoanhThu = p.doanhThuNguon;
+            p.chenhLech = p.tienThucTe - p.tongDoanhThu;
         } else {
-            long long rem = std::max(0LL, p.tienThucTe);
-            p.quetQrThucTe = std::min(p.quetQrHT, rem);
-            rem -= p.quetQrThucTe;
-            p.caThePosThucTe = std::min(p.caThePosHT, rem);
-            rem -= p.caThePosThucTe;
-            p.tienMatThucTe = rem;
+            p.tongDoanhThu = 0;
+            p.chenhLech = p.tienThucTe;
         }
 
-        // Ticket & F&B breakdown for matched invoices
+        p.quetQrHT = invQr;
+        p.soGdQR = qrCnt;
+
+        p.caThePosHT = invCard;
+        p.soGdCard = cardCnt;
+
+        p.tienMatHT = invCash;
+
+        // CSDL stores only one total actual value, not separate actual QR/card/cash amounts.
+        // Do not redistribute or infer a method breakdown that has no source record.
+        p.quetQrThucTe = 0;
+        p.caThePosThucTe = 0;
+        p.tienMatThucTe = 0;
+
+        // Ticket & F&B breakdown per matched invoice (no join multiplication)
         long long rawTicketRev = 0;
         int totalTickets = 0, vipCnt = 0, stdCnt = 0, swCnt = 0;
+        std::map<std::string, long long> invTicketRevMap;
+        std::map<std::string, long long> invFnbRevMap;
 
         struct MovieAgg {
             std::string title;
@@ -598,7 +823,7 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB(std::string& 
         const char* qTk =
             "SELECT t.maSuatChieu, t.maGhe, CAST(t.giaVeThucTe AS INTEGER), "
             "COALESCE(m.tenPhim, s.maPhim, 'Phim chiếu rạp'), "
-            "COALESCE(st.loaiGhe, '') "
+            "COALESCE(st.loaiGhe, ''), COALESCE(CAST(st.donGiaGhe AS INTEGER), 0) "
             "FROM tickets t "
             "LEFT JOIN showtimes s ON t.maSuatChieu = s.maSuatChieu "
             "LEFT JOIN movies m ON s.maPhim = m.maPhim "
@@ -608,48 +833,18 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB(std::string& 
 
         sqlite3_stmt* fbStmt = nullptr;
         const char* qFb =
-            "SELECT COALESCE(NULLIF(tenMatHangTaiThoiDiem, ''), maMatHang), CAST(soLuong AS INTEGER), CAST(thanhTien AS INTEGER) "
+            "SELECT COALESCE(NULLIF(tenMatHangTaiThoiDiem, ''), maMatHang), CAST(soLuong AS INTEGER), "
+            "CASE WHEN CAST(soLuong AS INTEGER) > 0 AND donGiaTaiThoiDiem > 0 "
+            "     THEN CAST(ROUND(CAST(soLuong AS INTEGER) * donGiaTaiThoiDiem) AS INTEGER) "
+            "     ELSE CAST(thanhTien AS INTEGER) END "
             "FROM invoice_fb_items WHERE maHoaDon = ?;";
         bool fbPrepared = (sqlite3_prepare_v2(dbConn, qFb, -1, &fbStmt, nullptr) == SQLITE_OK);
 
-        for (const auto& hdId : matchedInvIds) {
-            if (tkPrepared) {
-                sqlite3_reset(tkStmt);
-                sqlite3_clear_bindings(tkStmt);
-                sqlite3_bind_text(tkStmt, 1, hdId.c_str(), -1, SQLITE_TRANSIENT);
-                while (sqlite3_step(tkStmt) == SQLITE_ROW) {
-                    const char* cSc = reinterpret_cast<const char*>(sqlite3_column_text(tkStmt, 0));
-                    const char* cGhe = reinterpret_cast<const char*>(sqlite3_column_text(tkStmt, 1));
-                    long long gGia = sqlite3_column_int64(tkStmt, 2);
-                    const char* cPhim = reinterpret_cast<const char*>(sqlite3_column_text(tkStmt, 3));
-                    const char* cLoai = reinterpret_cast<const char*>(sqlite3_column_text(tkStmt, 4));
+        for (const RawInv* invPtr : matchedInvs) {
+            const std::string& hdId = invPtr->maHD;
 
-                    std::string scStr = cSc ? cSc : "";
-                    std::string gheStr = cGhe ? cGhe : "";
-                    std::string phimStr = (cPhim && cPhim[0] != '\0') ? cPhim : "Suất chiếu tại rạp";
-                    std::string loaiStr = cLoai ? cLoai : "";
-
-                    rawTicketRev += gGia;
-                    totalTickets++;
-
-                    bool isSw = (loaiStr == "Couple" || loaiStr == "Sweetbox" || gheStr.find('-') != std::string::npos || gheStr.rfind("SW", 0) == 0);
-                    bool isVip = (!isSw && (loaiStr == "VIP" || loaiStr == "IMAX" || loaiStr == "4DX" || gheStr.rfind("VIP", 0) == 0));
-
-                    if (isSw) swCnt++;
-                    else if (isVip) vipCnt++;
-                    else stdCnt++;
-
-                    auto& ma = movieAggMap[phimStr];
-                    ma.title = phimStr;
-                    if (!scStr.empty()) ma.showtimes.insert(scStr);
-                    ma.total++;
-                    if (isSw) ma.sw++;
-                    else if (isVip) ma.vip++;
-                    else ma.std++;
-                    ma.rev += gGia;
-                }
-            }
-
+            // 1. Read gross F&B for this invoice (soLuong * donGiaTaiThoiDiem at time of sale)
+            long long invGrossFb = 0;
             if (fbPrepared) {
                 sqlite3_reset(fbStmt);
                 sqlite3_clear_bindings(fbStmt);
@@ -661,10 +856,74 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB(std::string& 
                     std::string nm = (cName && cName[0] != '\0') ? cName : "Món F&B";
                     if (qty <= 0) qty = 1;
                     rawFnbRev += tt;
+                    invGrossFb += tt;
+                    invFnbRevMap[hdId] += tt;
                     fnbQtyTotal += qty;
                     fnbItemAgg[nm].qty += qty;
                     fnbItemAgg[nm].rev += tt;
                 }
+            }
+
+            // 2. Read tickets for this invoice; detect if older POS prorated voucher/point discount into giaVeThucTe
+            struct InvTkRow {
+                std::string scStr, gheStr, phimStr, loaiStr;
+                long long storedPrice = 0;
+                long long seatPrice = 0;
+            };
+            std::vector<InvTkRow> invTkRows;
+            long long sumStoredTk = 0, sumSeatTk = 0;
+            if (tkPrepared) {
+                sqlite3_reset(tkStmt);
+                sqlite3_clear_bindings(tkStmt);
+                sqlite3_bind_text(tkStmt, 1, hdId.c_str(), -1, SQLITE_TRANSIENT);
+                while (sqlite3_step(tkStmt) == SQLITE_ROW) {
+                    const char* cSc = reinterpret_cast<const char*>(sqlite3_column_text(tkStmt, 0));
+                    const char* cGhe = reinterpret_cast<const char*>(sqlite3_column_text(tkStmt, 1));
+                    long long gGia = sqlite3_column_int64(tkStmt, 2);
+                    const char* cPhim = reinterpret_cast<const char*>(sqlite3_column_text(tkStmt, 3));
+                    const char* cLoai = reinterpret_cast<const char*>(sqlite3_column_text(tkStmt, 4));
+                    long long gSeat = sqlite3_column_int64(tkStmt, 5);
+
+                    InvTkRow row;
+                    row.scStr = cSc ? cSc : "";
+                    row.gheStr = cGhe ? cGhe : "";
+                    row.phimStr = (cPhim && cPhim[0] != '\0') ? cPhim : "Suất chiếu tại rạp";
+                    row.loaiStr = cLoai ? cLoai : "";
+                    row.storedPrice = gGia;
+                    row.seatPrice = gSeat;
+                    sumStoredTk += gGia;
+                    sumSeatTk += gSeat;
+                    invTkRows.push_back(row);
+                }
+            }
+
+            // Only recover pre-discount seat price when tienGoc snapshot proves stored giaVeThucTe was prorated
+            bool useGrossSeatPrice = (invPtr->tienGoc > 0 &&
+                                      sumStoredTk + invGrossFb < invPtr->tienGoc &&
+                                      sumSeatTk > 0 &&
+                                      sumSeatTk + invGrossFb == invPtr->tienGoc);
+
+            for (const auto& tk : invTkRows) {
+                long long effectiveTkPrice = useGrossSeatPrice ? tk.seatPrice : tk.storedPrice;
+                rawTicketRev += effectiveTkPrice;
+                invTicketRevMap[hdId] += effectiveTkPrice;
+                totalTickets++;
+
+                bool isSw = (tk.loaiStr == "Couple" || tk.loaiStr == "Sweetbox" || tk.gheStr.find('-') != std::string::npos || tk.gheStr.rfind("SW", 0) == 0);
+                bool isVip = (!isSw && (tk.loaiStr == "VIP" || tk.loaiStr == "IMAX" || tk.loaiStr == "4DX" || tk.gheStr.rfind("VIP", 0) == 0));
+
+                if (isSw) swCnt++;
+                else if (isVip) vipCnt++;
+                else stdCnt++;
+
+                auto& ma = movieAggMap[tk.phimStr];
+                ma.title = tk.phimStr;
+                if (!tk.scStr.empty()) ma.showtimes.insert(tk.scStr);
+                ma.total++;
+                if (isSw) ma.sw++;
+                else if (isVip) ma.vip++;
+                else ma.std++;
+                ma.rev += effectiveTkPrice;
             }
         }
 
@@ -681,13 +940,73 @@ static std::vector<AdminShiftProfile> loadAdminShiftProfilesFromDB(std::string& 
         p.doanhThuFnb = rawFnbRev;
         p.soComboMonLe = fnbQtyTotal;
 
-        long long grossSum = rawTicketRev + rawFnbRev;
-        if (!matchedInvIds.empty() && grossSum > p.tongDoanhThu) {
-            p.voucherGiamGia = grossSum - p.tongDoanhThu;
-            p.soLuotVoucher = std::max(1, static_cast<int>(matchedInvIds.size()));
-        } else {
+        // Validate and sum voucher discounts strictly PER INVOICE against each invoice's own eligible value
+        // (never comparing a single invoice's discount against shift-wide total revenue).
+        if (!p.coDuLieuNguon) {
             p.voucherGiamGia = 0;
             p.soLuotVoucher = 0;
+            p.voucherDataVerified = false;
+            voucherAgg.clear();
+        } else {
+            for (const RawInv* invPtr : matchedInvs) {
+                const RawInv& inv = *invPtr;
+                long long ownTicketRev = invTicketRevMap[inv.maHD];
+                long long ownFnbRev = invFnbRevMap[inv.maHD];
+                long long ownEligible = (inv.tienGoc > 0)
+                    ? inv.tienGoc
+                    : ((ownTicketRev > 0) ? ownTicketRev : (ownTicketRev + ownFnbRev));
+
+                if (hasVoucherUsageTable) {
+                    auto vuIt = voucherUsageByInvoice.find(inv.maHD);
+                    if (vuIt != voucherUsageByInvoice.end()) {
+                        for (const auto& vu : vuIt->second) {
+                            const auto promo = promotionInfoById.find(vu.maKhuyenMai);
+                            long long promoCap = (promo != promotionInfoById.end()) ? promo->second.mucGiamToiDa : 0;
+                            if (vu.soTienGiam <= 0 || ownEligible <= 0 || vu.soTienGiam > ownEligible ||
+                                (promoCap > 0 && vu.soTienGiam > promoCap)) {
+                                p.voucherDataVerified = false;
+                                continue;
+                            }
+                            p.voucherGiamGia += vu.soTienGiam;
+                            p.soLuotVoucher++;
+                            AdminVoucherStat& v = voucherAgg[vu.maKhuyenMai];
+                            v.maKhuyenMai = vu.maKhuyenMai;
+                            v.tenKhuyenMai = !vu.tenKhuyenMai.empty() ? vu.tenKhuyenMai : "Tên chưa xác định";
+                            v.maCode = vu.maCode;
+                            v.tienGiam += vu.soTienGiam;
+                            v.soLuot++;
+                        }
+                    }
+                } else if (inv.tienGiamVoucher > 0 && !inv.maKhuyenMai.empty()) {
+                    const auto promo = promotionInfoById.find(inv.maKhuyenMai);
+                    long long promoCap = (promo != promotionInfoById.end()) ? promo->second.mucGiamToiDa : 0;
+                    if (ownEligible <= 0 || inv.tienGiamVoucher > ownEligible ||
+                        (promoCap > 0 && inv.tienGiamVoucher > promoCap)) {
+                        p.voucherDataVerified = false;
+                        continue;
+                    }
+                    p.voucherGiamGia += inv.tienGiamVoucher;
+                    p.soLuotVoucher++;
+                    AdminVoucherStat& v = voucherAgg[inv.maKhuyenMai];
+                    v.maKhuyenMai = inv.maKhuyenMai;
+                    if (promo != promotionInfoById.end()) {
+                        v.tenKhuyenMai = !promo->second.tenKhuyenMai.empty() ? promo->second.tenKhuyenMai : inv.tenVoucher;
+                        v.maCode = promo->second.maCode;
+                    } else {
+                        v.tenKhuyenMai = !inv.tenVoucher.empty() ? inv.tenVoucher : "Tên chưa xác định";
+                    }
+                    v.tienGiam += inv.tienGiamVoucher;
+                    v.soLuot++;
+                }
+            }
+            if (!p.voucherDataVerified) {
+                p.voucherGiamGia = 0;
+                p.soLuotVoucher = 0;
+                voucherAgg.clear();
+            }
+        }
+        for (const auto& kv : voucherAgg) {
+            p.vouchers.push_back(kv.second);
         }
 
         for (const auto& kv : movieAggMap) {
@@ -1052,12 +1371,7 @@ void CinemaUIApp::setupShiftReportView() {
         syncShiftReportLayout(vSz.x > 0.f ? vSz.x : 1728.f, vSz.y > 0.f ? vSz.y : 972.f);
     });
 
-    std::vector<std::string> nextCashierOpts;
-    for (const auto& u : staffUserList) {
-        if ((u.vaiTro == "Staff" || u.vaiTro == "Admin") && u.trangThaiLamViec != "DaNghi") {
-            nextCashierOpts.push_back(u.hoTen + " (" + u.maNguoiDung + ")");
-        }
-    }
+    std::vector<std::string> nextCashierOpts = loadHandoverStaffOptionsFromDB();
 
     adminNextCashierDropdown = std::make_unique<DropdownBox>(
         sf::Vector2f(0.f, 0.f),
@@ -1126,8 +1440,12 @@ void CinemaUIApp::setupShiftReportView() {
         }
 
         std::string nextStaff = adminNextCashierDropdown ? adminNextCashierDropdown->getSelectedValue() : "";
-        if (nextStaff.empty()) {
-            setBanner("Vui lòng chọn nhân viên nhận ca sau.", true);
+        std::vector<std::string> validStaffOpts = loadHandoverStaffOptionsFromDB();
+        if (nextStaff.empty() || std::find(validStaffOpts.begin(), validStaffOpts.end(), nextStaff) == validStaffOpts.end()) {
+            if (adminNextCashierDropdown) {
+                adminNextCashierDropdown->setOptions(validStaffOpts, validStaffOpts.empty() ? -1 : 0);
+            }
+            setBanner("Vui lòng chọn nhân viên Staff hợp lệ để nhận ca sau.", true);
             return;
         }
 
@@ -1170,7 +1488,16 @@ void CinemaUIApp::setupShiftReportView() {
             f << "1. TỔNG DOANH THU CA (HT)          : " << formatVnd(p.tongDoanhThu) << " (" << p.tongLuotGD << " GD)\n";
             f << "   - Doanh thu vé xem phim         : " << formatVnd(p.doanhThuVe) << " (" << p.tongSoVe << " vé)\n";
             f << "   - Doanh thu bắp nước (F&B)      : " << formatVnd(p.doanhThuFnb) << " (" << p.soComboMonLe << " món)\n";
-            f << "   - Voucher / Giảm giá            : -" << formatVnd(p.voucherGiamGia) << " (" << p.soLuotVoucher << " lượt)\n";
+            f << "   - Voucher / Giảm giá            : " << (p.voucherDataVerified
+                ? ("-" + formatVnd(p.voucherGiamGia) + " (" + std::to_string(p.soLuotVoucher) + " lượt)")
+                : "Chưa có dữ liệu xác minh trên hóa đơn")
+                << "\n";
+            for (const auto& v : p.vouchers) {
+                f << "     - " << v.tenKhuyenMai
+                  << (v.maCode.empty() ? "" : " [" + v.maCode + "]")
+                  << " (" << v.maKhuyenMai << "): -" << formatVnd(v.tienGiam)
+                  << " (" << v.soLuot << " hóa đơn)\n";
+            }
             f << "-----------------------------------------------------------------\n";
             f << "2. ĐỐI SOÁT PHƯƠNG THỨC THANH TOÁN :\n";
             f << "   - Tiền mặt : HT " << formatDongShort(p.tienMatHT) << " | Thực tế " << formatDongShort(p.tienMatThucTe) << " | Lệch " << formatDongShort(p.tienMatThucTe - p.tienMatHT) << "\n";
@@ -1225,7 +1552,9 @@ void CinemaUIApp::setupShiftReportView() {
             setBanner("Chỉ Quản trị viên (Admin) mới có quyền duyệt ca.", true);
             return;
         }
-        if (adminSelectedShiftId.empty() || adminSelectedShiftIdx < 0 || adminSelectedShiftIdx >= static_cast<int>(s_cachedAdminProfiles.size())) {
+        if (adminSelectedShiftId.empty() || adminSelectedShiftIdx < 0 ||
+            adminSelectedShiftIdx >= static_cast<int>(s_cachedAdminProfiles.size()) ||
+            s_cachedAdminProfiles[adminSelectedShiftIdx].maCa != adminSelectedShiftId) {
             setBanner("Vui lòng chọn ca trực trước khi duyệt.", true);
             return;
         }
@@ -1237,6 +1566,10 @@ void CinemaUIApp::setupShiftReportView() {
         }
         if (p.trangThai == "DangLam") {
             setBanner("Ca " + p.maCa + " đang hoạt động, chưa thể duyệt.", true);
+            return;
+        }
+        if (p.trangThai != "ChoDuyet" && p.trangThai != "YeuCauDieuChinh") {
+            setBanner("Trạng thái ca " + p.maCa + " không hợp lệ để duyệt (" + p.trangThai + ").", true);
             return;
         }
 
@@ -1254,25 +1587,93 @@ void CinemaUIApp::setupShiftReportView() {
         std::string approverInfo = currentUserId + " (" + (currentUserName.empty() ? "Admin" : currentUserName) + ")";
 
         bool dbOk = false;
+        std::string dbError;
         sqlite3* dbConn = nullptr;
         if (sqlite3_open("DATA/cinema.db", &dbConn) == SQLITE_OK && dbConn) {
-            sqlite3_exec(dbConn, "ALTER TABLE shift_managements ADD COLUMN nguoiDuyet TEXT;", nullptr, nullptr, nullptr);
-            sqlite3_exec(dbConn, "ALTER TABLE shift_managements ADD COLUMN thoiGianDuyet TEXT;", nullptr, nullptr, nullptr);
-            sqlite3_stmt* stmt = nullptr;
-            const char* updSql = "UPDATE shift_managements SET trangThai = 'DaDuyet', daKhoaBaoCao = 'true', nguoiDuyet = ?, thoiGianDuyet = ? WHERE maCa = ?;";
-            if (sqlite3_prepare_v2(dbConn, updSql, -1, &stmt, nullptr) == SQLITE_OK) {
-                sqlite3_bind_text(stmt, 1, approverInfo.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_bind_text(stmt, 2, auditTimeStr.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_bind_text(stmt, 3, p.maCa.c_str(), -1, SQLITE_TRANSIENT);
-                dbOk = (sqlite3_step(stmt) == SQLITE_DONE);
-                sqlite3_finalize(stmt);
+            bool hasAuditCols = false;
+            bool auditColumnsReady = false;
+            sqlite3_stmt* columnsStmt = nullptr;
+            if (sqlite3_prepare_v2(dbConn, "PRAGMA table_info(shift_managements);", -1, &columnsStmt, nullptr) == SQLITE_OK) {
+                bool hasApprover = false;
+                bool hasApprovalTime = false;
+                int columnResult = SQLITE_OK;
+                while ((columnResult = sqlite3_step(columnsStmt)) == SQLITE_ROW) {
+                    const char* columnName = reinterpret_cast<const char*>(sqlite3_column_text(columnsStmt, 1));
+                    if (columnName && std::string(columnName) == "nguoiDuyet") hasApprover = true;
+                    if (columnName && std::string(columnName) == "thoiGianDuyet") hasApprovalTime = true;
+                }
+                if (columnResult == SQLITE_DONE) {
+                    hasAuditCols = hasApprover && hasApprovalTime;
+                    auditColumnsReady = true;
+                } else {
+                    dbError = sqlite3_errmsg(dbConn);
+                }
+                sqlite3_finalize(columnsStmt);
+            } else {
+                dbError = sqlite3_errmsg(dbConn);
             }
+
+            sqlite3_stmt* stmt = nullptr;
+            const char* updSql = hasAuditCols
+                ? "UPDATE shift_managements SET trangThai = 'DaDuyet', daKhoaBaoCao = 'true', nguoiDuyet = ?, thoiGianDuyet = ? WHERE maCa = ? AND trangThai IN ('ChoDuyet','YeuCauDieuChinh');"
+                : "UPDATE shift_managements SET trangThai = 'DaDuyet', daKhoaBaoCao = 'true' WHERE maCa = ? AND trangThai IN ('ChoDuyet','YeuCauDieuChinh');";
+            if (auditColumnsReady && sqlite3_prepare_v2(dbConn, updSql, -1, &stmt, nullptr) == SQLITE_OK) {
+                int codeParam = 1;
+                if (hasAuditCols) {
+                    sqlite3_bind_text(stmt, 1, approverInfo.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_text(stmt, 2, auditTimeStr.c_str(), -1, SQLITE_TRANSIENT);
+                    codeParam = 3;
+                }
+                sqlite3_bind_text(stmt, codeParam, p.maCa.c_str(), -1, SQLITE_TRANSIENT);
+                int updateResult = sqlite3_step(stmt);
+                int changedRows = sqlite3_changes(dbConn);
+                dbOk = (updateResult == SQLITE_DONE && changedRows == 1);
+                if (updateResult != SQLITE_DONE) {
+                    dbError = std::string("Lỗi thực thi cập nhật duyệt ca: ") + sqlite3_errmsg(dbConn);
+                } else if (changedRows > 1) {
+                    dbError = "Số dòng cập nhật bất thường (" + std::to_string(changedRows) + " dòng) cho ca " + p.maCa + ".";
+                } else if (!dbOk) {
+                    sqlite3_stmt* statusStmt = nullptr;
+                    if (sqlite3_prepare_v2(dbConn, "SELECT trangThai FROM shift_managements WHERE maCa = ?;", -1, &statusStmt, nullptr) == SQLITE_OK) {
+                        sqlite3_bind_text(statusStmt, 1, p.maCa.c_str(), -1, SQLITE_TRANSIENT);
+                        int statusResult = sqlite3_step(statusStmt);
+                        if (statusResult == SQLITE_ROW) {
+                            const char* status = reinterpret_cast<const char*>(sqlite3_column_text(statusStmt, 0));
+                            const std::string currentStatus = status ? status : "";
+                            if (currentStatus == "DaDuyet") {
+                                dbError = "Ca " + p.maCa + " đã được duyệt trước đó.";
+                            } else if (currentStatus == "DangLam") {
+                                dbError = "Ca " + p.maCa + " đang hoạt động, chưa thể duyệt.";
+                            } else {
+                                dbError = "Trạng thái ca " + p.maCa + " đã thay đổi hoặc không hợp lệ để duyệt (" + currentStatus + ").";
+                            }
+                        } else if (statusResult != SQLITE_DONE) {
+                            dbError = std::string("Lỗi kiểm tra trạng thái ca: ") + sqlite3_errmsg(dbConn);
+                        }
+                        sqlite3_finalize(statusStmt);
+                    } else {
+                        dbError = std::string("Lỗi chuẩn bị kiểm tra trạng thái ca: ") + sqlite3_errmsg(dbConn);
+                    }
+                    if (dbError.empty()) dbError = "Không tìm thấy ca " + p.maCa + " trong CSDL.";
+                }
+                sqlite3_finalize(stmt);
+            } else if (auditColumnsReady) {
+                dbError = std::string("Lỗi chuẩn bị câu lệnh duyệt ca: ") + sqlite3_errmsg(dbConn);
+            }
+            if (!dbOk && dbError.empty()) dbError = sqlite3_errmsg(dbConn);
             sqlite3_close(dbConn);
+        } else {
+            dbError = "Không thể mở cơ sở dữ liệu DATA/cinema.db";
+            if (dbConn) {
+                dbError += std::string(": ") + sqlite3_errmsg(dbConn);
+                sqlite3_close(dbConn);
+            }
         }
 
         if (!dbOk) {
             shiftActionInProgress = false;
-            setBanner("Lỗi lưu trạng thái duyệt ca vào CSDL.", true);
+            reloadShiftReportData();
+            setBanner(dbError.empty() ? "Lỗi lưu trạng thái duyệt ca vào CSDL." : dbError, true);
             return;
         }
 
@@ -1283,7 +1684,10 @@ void CinemaUIApp::setupShiftReportView() {
         long long approvedDiff = p.chenhLech;
 
         reloadShiftReportData();
-        adminShiftApproved = true;
+        adminShiftApproved = (adminSelectedShiftIdx >= 0 &&
+                              adminSelectedShiftIdx < static_cast<int>(s_cachedAdminProfiles.size()) &&
+                              s_cachedAdminProfiles[adminSelectedShiftIdx].maCa == approvedCa &&
+                              s_cachedAdminProfiles[adminSelectedShiftIdx].trangThai == "DaDuyet");
 
         ActivityLog::ghiNhan(currentUserId, currentUserRole, "DUYET_CA_TRUC", "Quản lý [" + approverInfo + "] duyệt chốt ca & đối soát doanh thu " + approvedCa + " (" + formatVnd(approvedRev) + ") lúc " + auditTimeStr);
         setBanner("Đã duyệt và khóa báo cáo ca " + approvedCa + ".", false);
@@ -1427,6 +1831,45 @@ void CinemaUIApp::setupShiftReportView() {
         for (char ch : sTime) if (ch != ':') cleanTime.push_back(ch);
 
         std::string dynamicPath = "DATA/bien_ban_chot_ca_" + safeCa + "_" + cleanDate + "_" + cleanTime + ".txt";
+        std::vector<std::string> voucherExportLines;
+        if (!currentShiftId.empty()) {
+            sqlite3* voucherDb = nullptr;
+            if (sqlite3_open("DATA/cinema.db", &voucherDb) == SQLITE_OK && voucherDb) {
+                sqlite3_stmt* voucherStmt = nullptr;
+                const char* voucherSql =
+                    "SELECT i.maKhuyenMai, "
+                    "COALESCE(p.tenKhuyenMai,'Tên chưa xác định'), "
+                    "COALESCE(p.maCode,''), "
+                    "SUM(CAST(i.tienGiamVoucher AS INTEGER)), "
+                    "COUNT(DISTINCT i.maHoaDon) "
+                    "FROM invoices i "
+                    "LEFT JOIN promotions p ON p.maKhuyenMai = i.maKhuyenMai "
+                    "WHERE i.maCa = ? "
+                    "AND i.trangThaiThanhToan IN ('DaThanhToan','DaTra') "
+                    "AND i.maKhuyenMai IS NOT NULL "
+                    "AND i.maKhuyenMai != '' "
+                    "AND COALESCE(i.tienGiamVoucher,0) > 0 "
+                    "GROUP BY i.maKhuyenMai,p.tenKhuyenMai,p.maCode "
+                    "ORDER BY i.maKhuyenMai;";
+                if (sqlite3_prepare_v2(voucherDb, voucherSql, -1, &voucherStmt, nullptr) == SQLITE_OK) {
+                    sqlite3_bind_text(voucherStmt, 1, currentShiftId.c_str(), -1, SQLITE_TRANSIENT);
+                    while (sqlite3_step(voucherStmt) == SQLITE_ROW) {
+                        const char* cId = reinterpret_cast<const char*>(sqlite3_column_text(voucherStmt, 0));
+                        const char* cName = reinterpret_cast<const char*>(sqlite3_column_text(voucherStmt, 1));
+                        const char* cCode = reinterpret_cast<const char*>(sqlite3_column_text(voucherStmt, 2));
+                        long long amount = sqlite3_column_int64(voucherStmt, 3);
+                        int count = sqlite3_column_int(voucherStmt, 4);
+                        std::string line = "- " + std::string(cName ? cName : "Tên chưa xác định");
+                        if (cCode && cCode[0] != '\0') line += " [" + std::string(cCode) + "]";
+                        line += " (" + std::string(cId ? cId : "") + "): -" +
+                                formatVnd(amount) + " (" + std::to_string(count) + " hóa đơn)";
+                        voucherExportLines.push_back(line);
+                    }
+                    sqlite3_finalize(voucherStmt);
+                }
+                sqlite3_close(voucherDb);
+            }
+        }
         auto writeContent = [&](std::ostream& os) {
             os << "=========================================================\n";
             os << "           CINESTAR CINEMA & POS SYSTEM                  \n";
@@ -1443,6 +1886,12 @@ void CinemaUIApp::setupShiftReportView() {
             os << "3. Tiền mặt thực tế       : " << formatVnd(shiftCalculatedActualCash) << "\n";
             os << "4. Chênh lệch kiểm quỹ    : " << formatVnd(shiftCalculatedDiff) << "\n";
             os << "5. Trạng thái             : " << (shiftIsClosed ? "Đã khóa sổ (Chờ duyệt)" : "Đang trực") << "\n";
+            os << "6. Voucher / Giảm giá     :\n";
+            if (voucherExportLines.empty()) {
+                os << "   - Không có voucher xác định trên hóa đơn thuộc ca\n";
+            } else {
+                for (const auto& line : voucherExportLines) os << "   " << line << "\n";
+            }
             os << "---------------------------------------------------------\n";
         };
 
@@ -1553,22 +2002,41 @@ void CinemaUIApp::setupShiftReportView() {
 
             if (!alreadyOpen) {
                 int maxCa = 0;
-                sqlite3_stmt* stmtM = nullptr;
-                if (sqlite3_prepare_v2(dbConn, "SELECT maCa FROM shift_managements;", -1, &stmtM, nullptr) == SQLITE_OK) {
-                    while (sqlite3_step(stmtM) == SQLITE_ROW) {
-                        const char* t = reinterpret_cast<const char*>(sqlite3_column_text(stmtM, 0));
-                        if (t && std::string(t).rfind("CA", 0) == 0) {
-                            try {
-                                int v = std::stoi(std::string(t).substr(2));
-                                if (v > maxCa) maxCa = v;
-                            } catch (...) {}
+                std::set<std::string> existingCaIds;
+                auto scanCaQuery = [&](const char* qScan) {
+                    sqlite3_stmt* stmtM = nullptr;
+                    if (sqlite3_prepare_v2(dbConn, qScan, -1, &stmtM, nullptr) == SQLITE_OK) {
+                        while (sqlite3_step(stmtM) == SQLITE_ROW) {
+                            const char* t = reinterpret_cast<const char*>(sqlite3_column_text(stmtM, 0));
+                            if (!t) continue;
+                            std::string s(t);
+                            existingCaIds.insert(s);
+                            if (s.size() > 2 && s.rfind("CA", 0) == 0) {
+                                std::string numPart = s.substr(2);
+                                bool allDig = !numPart.empty() && std::all_of(numPart.begin(), numPart.end(),
+                                    [](unsigned char ch) { return std::isdigit(ch) != 0; });
+                                if (allDig) {
+                                    try {
+                                        int v = std::stoi(numPart);
+                                        if (v > maxCa) maxCa = v;
+                                    } catch (...) {}
+                                }
+                            }
                         }
+                        sqlite3_finalize(stmtM);
                     }
-                    sqlite3_finalize(stmtM);
+                };
+                scanCaQuery("SELECT maCa FROM shift_managements;");
+                scanCaQuery("SELECT maCa FROM shift_invoice_links;");
+                int candCa = maxCa + 1;
+                while (true) {
+                    char caBuf[32];
+                    std::snprintf(caBuf, sizeof(caBuf), "CA%02d", candCa++);
+                    if (existingCaIds.find(caBuf) == existingCaIds.end()) {
+                        newShiftId = caBuf;
+                        break;
+                    }
                 }
-                char caBuf[32];
-                std::snprintf(caBuf, sizeof(caBuf), "CA%02d", maxCa + 1);
-                newShiftId = caBuf;
 
                 sqlite3_stmt* ins = nullptr;
                 const char* qIns =
@@ -1663,9 +2131,9 @@ void CinemaUIApp::setupShiftReportView() {
 
         shiftActionInProgress = true;
         shiftCalculatedActualCash = parsedCash;
-        shiftCalculatedDiff = shiftCalculatedActualCash - shiftCalculatedCashRev;
         long long nonCashRev = std::max(0LL, shiftCalculatedSysRev - shiftCalculatedCashRev);
         long long totalActualReceived = shiftCalculatedActualCash + nonCashRev;
+        shiftCalculatedDiff = totalActualReceived - shiftCalculatedSysRev;
         std::string closedShiftId = currentShiftId;
         long long closedSysRev = shiftCalculatedSysRev;
         long long closedActualCash = shiftCalculatedActualCash;
@@ -1802,19 +2270,20 @@ void CinemaUIApp::reloadShiftReportData() {
         }
     }
 
-    // Refresh next cashier dropdown with real active staff
-    if (adminNextCashierDropdown && !staffUserList.empty()) {
-        std::vector<std::string> nextCashierOpts;
-        for (const auto& u : staffUserList) {
-            if ((u.vaiTro == "Staff" || u.vaiTro == "Admin") && u.trangThaiLamViec != "DaNghi") {
-                nextCashierOpts.push_back(u.hoTen + " (" + u.maNguoiDung + ")");
+    // Refresh next cashier dropdown strictly with active Staff accounts from SQLite (never Admin)
+    if (adminNextCashierDropdown) {
+        std::string prevSelected = adminNextCashierDropdown->getSelectedValue();
+        std::vector<std::string> nextCashierOpts = loadHandoverStaffOptionsFromDB();
+        int newSel = nextCashierOpts.empty() ? -1 : 0;
+        if (!prevSelected.empty()) {
+            for (size_t i = 0; i < nextCashierOpts.size(); ++i) {
+                if (nextCashierOpts[i] == prevSelected) {
+                    newSel = static_cast<int>(i);
+                    break;
+                }
             }
         }
-        if (!nextCashierOpts.empty()) {
-            int curSel = adminNextCashierDropdown->getSelectedIndex();
-            if (curSel < 0 || curSel >= static_cast<int>(nextCashierOpts.size())) curSel = 0;
-            adminNextCashierDropdown->setOptions(nextCashierOpts, curSel);
-        }
+        adminNextCashierDropdown->setOptions(nextCashierOpts, newSel);
     }
 
     // 2. Identify strictly OPEN (DangLam) shift for logged-in Staff & load Staff-scoped history
@@ -1861,8 +2330,9 @@ void CinemaUIApp::reloadShiftReportData() {
                 sqlite3_stmt* stmt = nullptr;
                 const char* qInv =
                     "SELECT maNhanVien, thoiGianLap, CAST(tongTien AS INTEGER), hinhThucThanhToan, maCa "
-                    "FROM invoices WHERE trangThaiThanhToan != 'DaHuy';";
+                    "FROM invoices WHERE trangThaiThanhToan IN ('DaThanhToan','DaTra') AND maCa = ?;";
                 if (sqlite3_prepare_v2(dbConn, qInv, -1, &stmt, nullptr) == SQLITE_OK) {
+                    sqlite3_bind_text(stmt, 1, currentShiftId.c_str(), -1, SQLITE_TRANSIENT);
                     while (sqlite3_step(stmt) == SQLITE_ROW) {
                         const char* cNv = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
                         const char* cDt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
@@ -1871,28 +2341,7 @@ void CinemaUIApp::reloadShiftReportData() {
                         const char* cCa = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
 
                         std::string invCa = cCa ? cCa : "";
-                        bool match = false;
-                        if (!invCa.empty()) {
-                            match = (invCa == currentShiftId);
-                        } else {
-                            std::string invNv = cNv ? cNv : "";
-                            if (staffIdMatches(invNv, currentUserId)) {
-                                std::string dtFull = cDt ? cDt : "";
-                                std::string invDate = dtFull;
-                                std::string invTime = "12:00:00";
-                                size_t sp = dtFull.find(' ');
-                                if (sp != std::string::npos) {
-                                    invDate = dtFull.substr(0, sp);
-                                    invTime = dtFull.substr(sp + 1);
-                                }
-                                int invSec = parseTimeSeconds(invTime, 0);
-                                int startSec = parseTimeSeconds(currentShiftStartTime, 0);
-                                if (!currentShiftDate.empty() && DateFormat::normalizeDate(invDate) == currentShiftDate && invSec >= startSec) {
-                                    match = true;
-                                }
-                            }
-                        }
-                        if (!match) continue;
+                        if (invCa != currentShiftId) continue;
 
                         shiftTotalRev += amt;
                         std::string method = cMethod ? cMethod : "";
@@ -2039,6 +2488,10 @@ void CinemaUIApp::selectAdminShiftById(const std::string& maCa) {
                              "Chọn đối soát ca " + p.maCa + " (" + p.tenCa + ") - Thu ngân: " + p.thuNgan);
         shiftStatusBannerMsg = "Đang xem " + p.maCa + " (" + p.tenCa + " - " + p.ngay + ")";
         shiftStatusBannerIsError = false;
+        shiftStatusBannerClock.restart();
+    } else if (!maCa.empty()) {
+        shiftStatusBannerMsg = "Ca " + maCa + " không còn tồn tại sau khi tải lại dữ liệu.";
+        shiftStatusBannerIsError = true;
         shiftStatusBannerClock.restart();
     }
 }
@@ -2260,7 +2713,10 @@ void CinemaUIApp::renderShiftReportView() {
         // Update "Chọn ca (N)" button label
         if (btnAdminShiftExit) {
             btnAdminShiftExit->setText("Chọn ca (" + std::to_string(totalShifts) + ")");
-            btnAdminShiftExit->setEnabled(totalShifts > 0);
+            bool canChooseShift = totalShifts > 0;
+            if (btnAdminShiftExit->isEnabled() != canChooseShift) {
+                btnAdminShiftExit->setEnabled(canChooseShift);
+            }
         }
 
         // Helper lambda to draw Shift Picker Modal Overlay on top when open
@@ -2414,7 +2870,16 @@ void CinemaUIApp::renderShiftReportView() {
         float rightBtnsReserve = 400.f;
         float hdrTextMaxW = std::max(360.f, contentW - rightBtnsReserve - 36.f);
 
-        drawTxt("Báo cáo kết ca & Đối soát", startX + 22.f, hdrY + 12.f, 20, textDark, true, std::min(340.f, hdrTextMaxW));
+        std::string hdrSubText;
+        if (!hasSelectedShift) {
+            if (shiftDataLoading) hdrSubText = "Đang tải dữ liệu ca trực...";
+            else if (!shiftLoadError.empty()) hdrSubText = shiftLoadError;
+            else if (!hasProfiles) hdrSubText = "Chưa có dữ liệu ca trực trong hệ thống.";
+        }
+
+        bool hasHdrSubLine = hasSelectedShift || !hdrSubText.empty();
+        float titleY = hasHdrSubLine ? (hdrY + 12.f) : std::round(hdrY + (hdrH - 26.f) * 0.5f);
+        drawTxt("Báo cáo kết ca & Đối soát", startX + 22.f, titleY, 20, textDark, true, std::min(340.f, hdrTextMaxW));
 
         if (hasSelectedShift) {
             const auto& p = s_cachedAdminProfiles[adminSelectedShiftIdx];
@@ -2438,13 +2903,8 @@ void CinemaUIApp::renderShiftReportView() {
             // Concise shift metadata strip on line 2
             std::string metaLine = p.maCa + "  •  " + p.tenCa + " (" + p.quay + ")  •  Thu ngân: " + p.thuNgan + "  •  " + p.khungGio + "  •  " + p.ngay;
             drawTxt(metaLine, startX + 22.f, hdrY + 48.f, 14, textMuted, false, hdrTextMaxW);
-        } else {
-            std::string subText = shiftDataLoading
-                ? "Đang tải dữ liệu ca trực..."
-                : (!shiftLoadError.empty()
-                    ? shiftLoadError
-                    : (hasProfiles ? "Chưa chọn ca đối soát — Nhấn 'Chọn ca' để chọn phiên ca cần kiểm tra." : "Chưa có dữ liệu ca trực trong hệ thống."));
-            drawTxt(subText, startX + 22.f, hdrY + 48.f, 14, shiftLoadError.empty() ? textMuted : accentRed, false, hdrTextMaxW);
+        } else if (!hdrSubText.empty()) {
+            drawTxt(hdrSubText, startX + 22.f, hdrY + 48.f, 14, shiftLoadError.empty() ? textMuted : accentRed, false, hdrTextMaxW);
         }
 
         if (btnAdminShiftExit) btnAdminShiftExit->draw(window);
@@ -2506,7 +2966,10 @@ void CinemaUIApp::renderShiftReportView() {
         std::string gdSub = (p.tongLuotGD > 0)
             ? (std::to_string(p.tongLuotGD) + " giao dịch  •  Thực tế " + formatDongShort(p.tienThucTe))
             : ("Thực tế: " + formatDongShort(p.tienThucTe));
-        drawKpiCard(0, "TỔNG DOANH THU", formatDongShort(p.tongDoanhThu), gdSub, sf::Color(15, 23, 42), textDark);
+        std::string totalRevenueLabel = p.coDuLieuNguon
+            ? formatDongShort(p.tongDoanhThu)
+            : "Chưa đối soát";
+        drawKpiCard(0, "TỔNG DOANH THU", totalRevenueLabel, gdSub, sf::Color(15, 23, 42), textDark);
 
         // Card 2: Doanh thu vé
         std::string tkSub = std::to_string(p.tongSoVe) + " vé";
@@ -2521,22 +2984,41 @@ void CinemaUIApp::renderShiftReportView() {
         }
         drawKpiCard(1, "DOANH THU VÉ", formatDongShort(p.doanhThuVe), tkSub, accentBlue, accentBlue);
 
-        // Card 3: Doanh thu F&B (real calculated percentage)
+        // Card 3: Doanh thu F&B (share of gross pre-discount sales)
         std::string fnbSub;
         if (p.doanhThuFnb > 0 || p.soComboMonLe > 0) {
-            double pct = (p.tongDoanhThu > 0) ? (p.doanhThuFnb * 100.0 / p.tongDoanhThu) : 0.0;
+            long long grossBase = (p.doanhThuVe + p.doanhThuFnb > 0) ? (p.doanhThuVe + p.doanhThuFnb) : p.tongDoanhThu;
+            double pct = (grossBase > 0) ? (p.doanhThuFnb * 100.0 / grossBase) : 0.0;
             char pctBuf[32];
-            std::snprintf(pctBuf, sizeof(pctBuf), "%.1f%% tổng ca", pct);
+            std::snprintf(pctBuf, sizeof(pctBuf), "%.1f%% tổng gốc", pct);
             fnbSub = std::to_string(p.soComboMonLe) + " món  •  " + pctBuf;
         } else {
             fnbSub = "Chưa phát sinh F&B";
         }
         drawKpiCard(2, "DOANH THU F&B", formatDongShort(p.doanhThuFnb), fnbSub, sf::Color(217, 119, 6), accentAmber);
 
-        // Card 4: Voucher / Giảm giá
-        std::string vcVal = (p.voucherGiamGia > 0) ? ("-" + formatDongShort(p.voucherGiamGia)) : "0 đ";
-        std::string vcSub = (p.soLuotVoucher > 0) ? (std::to_string(p.soLuotVoucher) + " lượt áp dụng") : "Không áp dụng";
-        drawKpiCard(3, "VOUCHER / GIẢM GIÁ", vcVal, vcSub, sf::Color(225, 29, 72), p.voucherGiamGia > 0 ? accentRed : textMuted);
+        // Card 4: Voucher / Giảm giá (separate deductions: voucher + redeemed points; NEVER revenue)
+        long long totalDeduction = p.voucherGiamGia + p.tienGiamDiemTong;
+        std::string vcVal = p.voucherDataVerified
+            ? ((totalDeduction > 0) ? ("-" + formatDongShort(totalDeduction)) : "0 đ")
+            : "Chưa xác minh";
+        std::string vcSub = p.voucherDataVerified
+            ? ((p.soLuotVoucher > 0) ? (std::to_string(p.soLuotVoucher) + " lượt áp dụng") : "Không áp dụng")
+            : "Thiếu liên kết voucher trên hóa đơn";
+        if (p.voucherDataVerified && p.tienGiamDiemTong > 0) {
+            if (p.voucherGiamGia > 0) {
+                vcSub = "Voucher -" + formatDongShort(p.voucherGiamGia) + " • Điểm -" + formatDongShort(p.tienGiamDiemTong);
+            } else {
+                vcSub = "Quy đổi " + std::to_string(p.soDiemQuyDoiTong) + " điểm";
+            }
+        } else if (p.voucherDataVerified && p.vouchers.size() == 1) {
+            const auto& v = p.vouchers[0];
+            vcSub = v.tenKhuyenMai;
+            if (!v.maCode.empty()) vcSub += " [" + v.maCode + "]";
+        } else if (p.voucherDataVerified && p.vouchers.size() > 1) {
+            vcSub = std::to_string(p.vouchers.size()) + " voucher";
+        }
+        drawKpiCard(3, "VOUCHER / GIẢM GIÁ", vcVal, vcSub, sf::Color(225, 29, 72), totalDeduction > 0 ? accentRed : textMuted);
 
         // -----------------------------------------------------------------
         // 3. MAIN 2-COLUMN BODY (y = 254 .. viewH - 16)
@@ -2721,9 +3203,15 @@ void CinemaUIApp::renderShiftReportView() {
         bool canApprove = (!shiftActionInProgress && isAdmin && (p.trangThai == "ChoDuyet" || p.trangThai == "YeuCauDieuChinh"));
         bool canReject = (!shiftActionInProgress && isAdmin && p.trangThai == "ChoDuyet");
 
-        if (btnAdminCashierHandover) btnAdminCashierHandover->setEnabled(canHandover);
-        if (btnAdminManagerApprove) btnAdminManagerApprove->setEnabled(canApprove);
-        if (btnAdminManagerReject) btnAdminManagerReject->setEnabled(canReject);
+        if (btnAdminCashierHandover && btnAdminCashierHandover->isEnabled() != canHandover) {
+            btnAdminCashierHandover->setEnabled(canHandover);
+        }
+        if (btnAdminManagerApprove && btnAdminManagerApprove->isEnabled() != canApprove) {
+            btnAdminManagerApprove->setEnabled(canApprove);
+        }
+        if (btnAdminManagerReject && btnAdminManagerReject->isEnabled() != canReject) {
+            btnAdminManagerReject->setEnabled(canReject);
+        }
 
         if (adminNextCashierDropdown) adminNextCashierDropdown->draw(window);
         if (inputAdminManagerPin) inputAdminManagerPin->draw(window);
@@ -2736,6 +3224,16 @@ void CinemaUIApp::renderShiftReportView() {
             sf::Color bFg = shiftStatusBannerIsError ? accentRed : accentGreen;
             RoundedRectRenderer::render(window, sf::Vector2f(innerX, bannerY), sf::Vector2f(innerW, 34.f), 8.f, bBg, 1.f, bBr);
             drawTxt(shiftStatusBannerMsg, innerX + 14.f, bannerY + 7.f, 13, bFg, true, innerW - 28.f);
+        } else if (p.coDuLieuNguon && p.doanhThuNguon != p.tongDoanhThu) {
+            RoundedRectRenderer::render(window, sf::Vector2f(innerX, bannerY), sf::Vector2f(innerW, 34.f), 8.f, sf::Color(254, 226, 226), 1.f, sf::Color(252, 165, 165));
+            drawTxt("Cần xác nhận: doanh thu ca " + formatDongShort(p.tongDoanhThu) +
+                    ", hóa đơn nguồn " + formatDongShort(p.doanhThuNguon) +
+                    " (mã ca hóa đơn có thể chưa được gán).",
+                    innerX + 14.f, bannerY + 7.f, 13, accentRed, false, innerW - 28.f);
+        } else if (!p.coDuLieuNguon) {
+            RoundedRectRenderer::render(window, sf::Vector2f(innerX, bannerY), sf::Vector2f(innerW, 34.f), 8.f, sf::Color(254, 243, 199), 1.f, sf::Color(252, 211, 77));
+            drawTxt("Không có hóa đơn nào gắn mã ca này; doanh thu chưa thể đối soát.",
+                    innerX + 14.f, bannerY + 7.f, 13, accentAmber, false, innerW - 28.f);
         } else if (p.chenhLech != 0 && p.trangThai != "DaDuyet") {
             RoundedRectRenderer::render(window, sf::Vector2f(innerX, bannerY), sf::Vector2f(innerW, 34.f), 8.f, sf::Color(255, 251, 235), 1.f, sf::Color(253, 230, 138));
             drawTxt("Lưu ý: Ca có chênh lệch " + formatDongShort(p.chenhLech) + ", cần kiểm tra trước khi duyệt.", innerX + 14.f, bannerY + 7.f, 13, accentAmber, false, innerW - 28.f);
@@ -2946,12 +3444,16 @@ void CinemaUIApp::renderShiftReportView() {
         drawTxt("Bạn chưa có ca trực nào đang mở.", startX + 20.f, topLeftCardY + 60.f, sfSz(15), textDark, true, leftCardW - 40.f);
         drawTxt("Nhấn Mở ca để bắt đầu ghi nhận giao dịch và đối soát quỹ.", startX + 20.f, topLeftCardY + 94.f, sfSz(13), textMuted, false, leftCardW - 40.f);
         if (btnShiftOpenShift) {
-            btnShiftOpenShift->setEnabled(!shiftActionInProgress);
+            bool canOpen = !shiftActionInProgress;
+            if (btnShiftOpenShift->isEnabled() != canOpen) btnShiftOpenShift->setEnabled(canOpen);
             btnShiftOpenShift->draw(window);
         }
     } else {
         drawTxt("Tiền mặt thực tế trong két (đ)", startX + 20.f, topLeftCardY + 60.f, sfSz(14), textBody, true, leftCardW - 40.f);
-        if (btnShiftCloseShift) btnShiftCloseShift->setEnabled(!shiftActionInProgress);
+        if (btnShiftCloseShift) {
+            bool canClose = !shiftActionInProgress;
+            if (btnShiftCloseShift->isEnabled() != canClose) btnShiftCloseShift->setEnabled(canClose);
+        }
         if (inputShiftActualCash) inputShiftActualCash->draw(window);
         drawRightTxt("đ", startX + leftCardW - 34.f, topLeftCardY + 107.f, sfSz(14), textMuted, true, 24.f);
         if (btnShiftCalculate) btnShiftCalculate->draw(window);
@@ -3143,7 +3645,8 @@ void CinemaUIApp::renderShiftReportView() {
     drawTxt(footStr, rightPanelX + 22.f, pagY + 5.f, sfSz(13), textMuted, true, 360.f);
 
     if (btnShiftPrevPage) {
-        btnShiftPrevPage->setEnabled(shiftCurrentPage > 0);
+        bool canPrev = (shiftCurrentPage > 0);
+        if (btnShiftPrevPage->isEnabled() != canPrev) btnShiftPrevPage->setEnabled(canPrev);
         btnShiftPrevPage->draw(window);
     }
 
@@ -3151,7 +3654,8 @@ void CinemaUIApp::renderShiftReportView() {
     drawCenteredTxt(std::to_string(shiftCurrentPage + 1), rightPanelX + rightPanelW - 97.f, pagY + 16.f, sfSz(13), accentBlue, true, 24.f);
 
     if (btnShiftNextPage) {
-        btnShiftNextPage->setEnabled(shiftCurrentPage + 1 < totalPages);
+        bool canNext = (shiftCurrentPage + 1 < totalPages);
+        if (btnShiftNextPage->isEnabled() != canNext) btnShiftNextPage->setEnabled(canNext);
         btnShiftNextPage->draw(window);
     }
 }

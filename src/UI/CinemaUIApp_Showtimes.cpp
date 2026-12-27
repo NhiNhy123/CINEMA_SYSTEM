@@ -188,6 +188,127 @@ static bool validateShowtimeInput(
     return true;
 }
 
+static int stDaysInMonth(int month, int year) {
+    static const int days[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (month < 1 || month > 12) return 30;
+    if (month == 2) {
+        bool leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+        return leap ? 29 : 28;
+    }
+    return days[month - 1];
+}
+
+void CinemaUIApp::openStTimelineCalendar() {
+    if (stTimelineCalOpen) {
+        stTimelineCalOpen = false;
+        return;
+    }
+    if (showtimeTimelineDate.empty()) showtimeTimelineDate = stTodayStr();
+    if (!stDateFilterVal.empty()) showtimeTimelineDate = stDateFilterVal;
+    int d = 0, m = 0, y = 0;
+    if (!DateFormat::parseDate(showtimeTimelineDate, d, m, y)) {
+        std::time_t now = std::time(nullptr);
+        std::tm* lt = std::localtime(&now);
+        m = lt ? (lt->tm_mon + 1) : 12;
+        y = lt ? (lt->tm_year + 1900) : 2026;
+    }
+    stTimelineCalMonth = m;
+    stTimelineCalYear = y;
+    stTimelineCalOpen = true;
+}
+
+bool CinemaUIApp::handleStTimelineCalendarClick(sf::Vector2f mousePos) {
+    if (!stTimelineCalOpen || showtimeSubTab != 1) return false;
+
+    float leftColX = sidebarWidth + 24.f;
+    float leftColW = 880.f;
+    float dtBtnX = leftColX + leftColW - 176.f;
+    float dtBtnY = ST_CARD_Y + 10.f;
+    if (mousePos.x >= dtBtnX && mousePos.x <= dtBtnX + 156.f &&
+        mousePos.y >= dtBtnY && mousePos.y <= dtBtnY + 28.f) {
+        stTimelineCalOpen = false;
+        return true;
+    }
+
+    float popW = 292.f;
+    float popH = 304.f;
+    float popX = leftColX + leftColW - 20.f - popW;
+    float popY = ST_CARD_Y + 42.f;
+
+    if (mousePos.x < popX || mousePos.x > popX + popW ||
+        mousePos.y < popY || mousePos.y > popY + popH) {
+        stTimelineCalOpen = false;
+        return true;
+    }
+
+    // Prev month '<'
+    if (mousePos.x >= popX + 12.f && mousePos.x <= popX + 42.f &&
+        mousePos.y >= popY + 12.f && mousePos.y <= popY + 40.f) {
+        stTimelineCalMonth--;
+        if (stTimelineCalMonth < 1) { stTimelineCalMonth = 12; stTimelineCalYear--; }
+        return true;
+    }
+    // Next month '>'
+    if (mousePos.x >= popX + popW - 42.f && mousePos.x <= popX + popW - 12.f &&
+        mousePos.y >= popY + 12.f && mousePos.y <= popY + 40.f) {
+        stTimelineCalMonth++;
+        if (stTimelineCalMonth > 12) { stTimelineCalMonth = 1; stTimelineCalYear++; }
+        return true;
+    }
+
+    // Day cells
+    std::tm firstDay{};
+    firstDay.tm_year = stTimelineCalYear - 1900;
+    firstDay.tm_mon = stTimelineCalMonth - 1;
+    firstDay.tm_mday = 1;
+    firstDay.tm_hour = 12;
+    std::mktime(&firstDay);
+    int mondayOffset = (firstDay.tm_wday + 6) % 7;
+    int totalDays = stDaysInMonth(stTimelineCalMonth, stTimelineCalYear);
+
+    float gridX = popX + 12.f;
+    float gridY = popY + 78.f;
+    float cellW = 38.f;
+    float cellH = 30.f;
+
+    for (int d = 1; d <= totalDays; ++d) {
+        int slot = mondayOffset + (d - 1);
+        int col = slot % 7;
+        int row = slot / 7;
+        float cx = gridX + static_cast<float>(col) * cellW;
+        float cy = gridY + static_cast<float>(row) * cellH;
+        if (mousePos.x >= cx && mousePos.x <= cx + cellW - 2.f &&
+            mousePos.y >= cy && mousePos.y <= cy + cellH - 2.f) {
+            char buf[32];
+            snprintf(buf, sizeof(buf), "%02d/%02d/%04d", d, stTimelineCalMonth, stTimelineCalYear);
+            stDateFilterVal = "";
+            if (stDateDropdown) stDateDropdown->setSelectedIndex(0);
+            showtimeTimelineDate = buf;
+            stTimelineCalOpen = false;
+            return true;
+        }
+    }
+
+    // Footer: "Hôm nay" button
+    float footY = popY + popH - 38.f;
+    if (mousePos.x >= popX + 14.f && mousePos.x <= popX + 110.f &&
+        mousePos.y >= footY && mousePos.y <= footY + 28.f) {
+        stDateFilterVal = "";
+        if (stDateDropdown) stDateDropdown->setSelectedIndex(0);
+        showtimeTimelineDate = stTodayStr();
+        stTimelineCalOpen = false;
+        return true;
+    }
+    // Footer: "Đóng" button
+    if (mousePos.x >= popX + popW - 86.f && mousePos.x <= popX + popW - 14.f &&
+        mousePos.y >= footY && mousePos.y <= footY + 28.f) {
+        stTimelineCalOpen = false;
+        return true;
+    }
+
+    return true;
+}
+
 void CinemaUIApp::refreshFormMovieDropdownForDate() {
     if (!stMovieDropdown) return;
 
@@ -214,10 +335,15 @@ void CinemaUIApp::refreshFormMovieDropdownForDate() {
     bool validDate = DateFormat::parseDate(curDateStr, dDay, dMon, dYear);
     int targetDateKey = validDate ? (dYear * 10000 + dMon * 100 + dDay) : 0;
 
-    // When date input is empty or incomplete, list movies currently in release period (or upcoming)
-    int todayD = 0, todayM = 0, todayY = 0;
-    DateFormat::parseDate(stTodayStr(), todayD, todayM, todayY);
-    int todayKey = (todayY > 0) ? (todayY * 10000 + todayM * 100 + todayD) : 0;
+    // Identify movie assigned to the currently selected existing showtime (if editing/viewing one)
+    std::string assignedShowtimeMovieId;
+    if (selectedShowtimeRowIdx >= 0 && selectedShowtimeRowIdx < static_cast<int>(showtimeList.size())) {
+        assignedShowtimeMovieId = showtimeList[selectedShowtimeRowIdx].getMaPhim();
+    }
+
+    // Current local date key (YYYYMMDD) via DateFormat
+    int todayKey = 0;
+    DateFormat::todayDateKey(todayKey);
 
     std::vector<std::string> opts;
     for (size_t i = 0; i < movieList.size(); ++i) {
@@ -229,16 +355,17 @@ void CinemaUIApp::refreshFormMovieDropdownForDate() {
         int kcKey = hasKc ? (kcY * 10000 + kcM * 100 + kcD) : 0;
         int ktKey = hasKt ? (ktY * 10000 + ktM * 100 + ktD) : 0;
 
-        bool withinWindow = true;
-        if (validDate) {
+        bool isAssignedExistingMovie = (!assignedShowtimeMovieId.empty() && m.getMaPhim() == assignedShowtimeMovieId);
+        // Expired strictly when end date < today (end date == today is still valid/active)
+        bool isExpired = (ktKey > 0 && todayKey > 0 && ktKey < todayKey);
+
+        bool withinWindow = !isExpired;
+        if (withinWindow && validDate) {
             if (kcKey > 0 && targetDateKey < kcKey) withinWindow = false;
             if (ktKey > 0 && targetDateKey > ktKey) withinWindow = false;
-        } else {
-            // No specific date typed yet: show movies currently active or upcoming (not expired before today)
-            if (ktKey > 0 && todayKey > 0 && ktKey < todayKey) withinWindow = false;
         }
 
-        if (withinWindow) {
+        if (withinWindow || isAssignedExistingMovie) {
             stFilteredMovieIndices.push_back(static_cast<int>(i));
             std::string opt = m.getTenPhim() + " (" + std::to_string(m.getThoiLuong()) + " phút)";
             if (hasKc && hasKt) {
@@ -248,33 +375,32 @@ void CinemaUIApp::refreshFormMovieDropdownForDate() {
         }
     }
 
-    // Fallback when no date is typed and all movies in DB had older dates
-    if (!validDate && opts.empty()) {
-        for (size_t i = 0; i < movieList.size(); ++i) {
-            const auto& m = movieList[i];
-            stFilteredMovieIndices.push_back(static_cast<int>(i));
-            std::string opt = m.getTenPhim() + " (" + std::to_string(m.getThoiLuong()) + " phút)";
-            opts.push_back(opt);
-        }
-    }
-
     if (opts.empty()) {
-        opts.push_back("Không có phim công chiếu vào " + curDateStr);
+        opts.push_back(validDate ? ("Không có phim công chiếu vào " + curDateStr) : "Không có phim đang chiếu");
         stMovieDropdown->setOptions(opts, 0);
+        stFormMovieIdx = -1;
+    } else if (prevMovieId.empty()) {
+        stMovieDropdown->setOptions(opts, 0);
+        stMovieDropdown->setSelectedIndex(-1);
+        stFormMovieIdx = -1;
     } else {
-        int newDropSel = 0;
-        if (!prevMovieId.empty()) {
-            for (size_t fi = 0; fi < stFilteredMovieIndices.size(); ++fi) {
-                int mIdx = stFilteredMovieIndices[fi];
-                if (mIdx >= 0 && mIdx < static_cast<int>(movieList.size()) &&
-                    movieList[mIdx].getMaPhim() == prevMovieId) {
-                    newDropSel = static_cast<int>(fi);
-                    break;
-                }
+        int newDropSel = -1;
+        for (size_t fi = 0; fi < stFilteredMovieIndices.size(); ++fi) {
+            int mIdx = stFilteredMovieIndices[fi];
+            if (mIdx >= 0 && mIdx < static_cast<int>(movieList.size()) &&
+                movieList[mIdx].getMaPhim() == prevMovieId) {
+                newDropSel = static_cast<int>(fi);
+                break;
             }
         }
-        stMovieDropdown->setOptions(opts, newDropSel);
-        stFormMovieIdx = stFilteredMovieIndices[newDropSel];
+        if (newDropSel >= 0) {
+            stMovieDropdown->setOptions(opts, newDropSel);
+            stFormMovieIdx = stFilteredMovieIndices[newDropSel];
+        } else {
+            stMovieDropdown->setOptions(opts, 0);
+            stMovieDropdown->setSelectedIndex(-1);
+            stFormMovieIdx = -1;
+        }
     }
 }
 
@@ -381,7 +507,8 @@ void CinemaUIApp::refreshShowtimesDropdowns() {
             roomFormOpts.push_back(r.getTenPhong() + " - " + r.getLoaiPhong() + " (" + std::to_string(r.getSucChua()) + " ghế)");
         }
         if (roomFormOpts.empty()) roomFormOpts.push_back("Chưa có phòng");
-        stRoomFormDropdown->setOptions(roomFormOpts, curSel);
+        stRoomFormDropdown->setOptions(roomFormOpts, curSel >= 0 ? curSel : 0);
+        if (curSel < 0) stRoomFormDropdown->setSelectedIndex(-1);
     }
 }
 
@@ -437,6 +564,10 @@ void CinemaUIApp::setupShowtimesView() {
     btnStNew->setCustomColors(sf::Color(2, 132, 199), sf::Color(3, 105, 161), sf::Color(7, 89, 133), sf::Color(203, 213, 225));
     btnStNew->setOnClick([this]() {
         selectedShowtimeRowIdx = -1;
+        stFormMovieIdx = -1;
+        stFormRoomIdx = -1;
+        if (stMovieDropdown) stMovieDropdown->setSelectedIndex(-1);
+        if (stRoomFormDropdown) stRoomFormDropdown->setSelectedIndex(-1);
         if (inputStTime) inputStTime->setText("");
         if (inputStDate) inputStDate->setText("");
         stLastValidMinutes = -1;
@@ -452,7 +583,7 @@ void CinemaUIApp::setupShowtimesView() {
         10.f
     ));
     btnStTabList->setFontSize(Theme::scaleFont(13));
-    btnStTabList->setOnClick([this]() { showtimeSubTab = 0; showtimeCurrentPage = 0; });
+    btnStTabList->setOnClick([this]() { showtimeSubTab = 0; showtimeCurrentPage = 0; stTimelineCalOpen = false; });
 
     btnStTabTimeline = std::unique_ptr<RoundRectButton>(new RoundRectButton(
         "Timeline Phòng Chiếu",
@@ -478,7 +609,7 @@ void CinemaUIApp::setupShowtimesView() {
     btnStTabByMovie->setCustomColors(sf::Color::White, sf::Color(241, 245, 249), sf::Color(226, 232, 240), sf::Color(241, 245, 249));
     btnStTabByMovie->setOutline(1.f, sf::Color(226, 232, 240));
     btnStTabByMovie->setTextColor(sf::Color(71, 85, 105));
-    btnStTabByMovie->setOnClick([this]() { showtimeSubTab = 2; showtimeCurrentPage = 0; });
+    btnStTabByMovie->setOnClick([this]() { showtimeSubTab = 2; showtimeCurrentPage = 0; stTimelineCalOpen = false; });
 
     // Filter Bar (y = ST_FILTER_Y, h = 38.f) - Perfectly spanning 880px
     stSearchInput = std::unique_ptr<UIInputBox>(new UIInputBox(
@@ -580,6 +711,7 @@ void CinemaUIApp::setupShowtimesView() {
     ));
     stMovieDropdown->setFontSize(Theme::scaleFont(13));
     stMovieDropdown->setLightStyle(true);
+    stMovieDropdown->setPlaceholder("-- Chọn phim --");
     stMovieDropdown->setMaxVisibleItems(6);
     stMovieDropdown->setOnSelect([this](int idx, const std::string& val) {
         if (idx >= 0 && idx < static_cast<int>(stFilteredMovieIndices.size())) {
@@ -603,6 +735,7 @@ void CinemaUIApp::setupShowtimesView() {
     ));
     stRoomFormDropdown->setFontSize(Theme::scaleFont(13));
     stRoomFormDropdown->setLightStyle(true);
+    stRoomFormDropdown->setPlaceholder("-- Chọn phòng --");
     stRoomFormDropdown->setMaxVisibleItems(5);
     stRoomFormDropdown->setOnSelect([this](int idx, const std::string& val) {
         if (idx >= 0 && idx < static_cast<int>(roomList.size())) {
@@ -662,8 +795,12 @@ void CinemaUIApp::setupShowtimesView() {
             if (confirmPopup) confirmPopup->show("THÔNG BÁO", "Vui lòng tự nhập ngày chiếu theo định dạng DD/MM/YYYY (ví dụ: 25/11/2026)!", ButtonStyle::Danger, "Đóng", "");
             return;
         }
-        int mDropIdx = stMovieDropdown ? stMovieDropdown->getSelectedIndex() : 0;
-        if (stFilteredMovieIndices.empty() || mDropIdx < 0 || mDropIdx >= static_cast<int>(stFilteredMovieIndices.size())) {
+        int mDropIdx = stMovieDropdown ? stMovieDropdown->getSelectedIndex() : -1;
+        if (mDropIdx < 0) {
+            if (confirmPopup) confirmPopup->show("THÔNG BÁO", "Vui lòng chọn phim chiếu!", ButtonStyle::Danger, "Đóng", "");
+            return;
+        }
+        if (stFilteredMovieIndices.empty() || mDropIdx >= static_cast<int>(stFilteredMovieIndices.size())) {
             if (confirmPopup) confirmPopup->show("THÔNG BÁO", "Không có phim nào hợp lệ cho ngày " + date + "!\nVui lòng kiểm tra lại ngày chiếu hoặc đợt công chiếu của phim.", ButtonStyle::Danger, "Đóng", "");
             return;
         }
@@ -672,8 +809,11 @@ void CinemaUIApp::setupShowtimesView() {
         int dur = movieList[mIdx].getThoiLuong();
 
         int rIdx = stRoomFormDropdown ? stRoomFormDropdown->getSelectedIndex() : stFormRoomIdx;
-        if (rIdx < 0 || rIdx >= static_cast<int>(roomList.size())) rIdx = 0;
-        std::string rId = !roomList.empty() ? roomList[rIdx].getMaPhong() : "R01";
+        if (rIdx < 0 || rIdx >= static_cast<int>(roomList.size())) {
+            if (confirmPopup) confirmPopup->show("THÔNG BÁO", "Vui lòng chọn phòng chiếu!", ButtonStyle::Danger, "Đóng", "");
+            return;
+        }
+        std::string rId = roomList[rIdx].getMaPhong();
 
         std::string startT = inputStTime ? inputStTime->getText() : "";
         if (startT.empty()) {
@@ -741,8 +881,12 @@ void CinemaUIApp::setupShowtimesView() {
             if (confirmPopup) confirmPopup->show("THÔNG BÁO", "Vui lòng tự nhập ngày chiếu theo định dạng DD/MM/YYYY (ví dụ: 25/11/2026)!", ButtonStyle::Danger, "Đóng", "");
             return;
         }
-        int mDropIdx = stMovieDropdown ? stMovieDropdown->getSelectedIndex() : 0;
-        if (stFilteredMovieIndices.empty() || mDropIdx < 0 || mDropIdx >= static_cast<int>(stFilteredMovieIndices.size())) {
+        int mDropIdx = stMovieDropdown ? stMovieDropdown->getSelectedIndex() : -1;
+        if (mDropIdx < 0) {
+            if (confirmPopup) confirmPopup->show("THÔNG BÁO", "Vui lòng chọn phim chiếu!", ButtonStyle::Danger, "Đóng", "");
+            return;
+        }
+        if (stFilteredMovieIndices.empty() || mDropIdx >= static_cast<int>(stFilteredMovieIndices.size())) {
             if (confirmPopup) confirmPopup->show("THÔNG BÁO", "Không có phim nào hợp lệ cho ngày " + date + "!\nVui lòng kiểm tra lại ngày chiếu hoặc đợt công chiếu của phim.", ButtonStyle::Danger, "Đóng", "");
             return;
         }
@@ -751,8 +895,11 @@ void CinemaUIApp::setupShowtimesView() {
         int dur = movieList[mIdx].getThoiLuong();
 
         int rIdx = stRoomFormDropdown ? stRoomFormDropdown->getSelectedIndex() : stFormRoomIdx;
-        if (rIdx < 0 || rIdx >= static_cast<int>(roomList.size())) rIdx = 0;
-        std::string rId = !roomList.empty() ? roomList[rIdx].getMaPhong() : "R01";
+        if (rIdx < 0 || rIdx >= static_cast<int>(roomList.size())) {
+            if (confirmPopup) confirmPopup->show("THÔNG BÁO", "Vui lòng chọn phòng chiếu!", ButtonStyle::Danger, "Đóng", "");
+            return;
+        }
+        std::string rId = roomList[rIdx].getMaPhong();
 
         std::string startT = inputStTime ? inputStTime->getText() : "";
         if (startT.empty()) {
@@ -881,18 +1028,25 @@ void CinemaUIApp::setupShowtimesView() {
     btnStReset->setTextColor(sf::Color(71, 85, 105));
     btnStReset->setOnClick([this]() {
         selectedShowtimeRowIdx = -1;
-        stFormMovieIdx = 0;
-        stFormRoomIdx = 0;
-        if (stRoomFormDropdown) stRoomFormDropdown->setSelectedIndex(0);
+        stFormMovieIdx = -1;
+        stFormRoomIdx = -1;
+        if (stMovieDropdown) stMovieDropdown->setSelectedIndex(-1);
+        if (stRoomFormDropdown) stRoomFormDropdown->setSelectedIndex(-1);
         if (inputStTime) inputStTime->setText("");
         if (inputStDate) inputStDate->setText("");
         stLastValidMinutes = -1;
         refreshFormMovieDropdownForDate();
     });
 
-    refreshShowtimesDropdowns();
     selectedShowtimeRowIdx = -1;
+    stFormMovieIdx = -1;
+    stFormRoomIdx = -1;
     if (inputStTime) inputStTime->setText("");
+    if (inputStDate) inputStDate->setText("");
+    stLastValidMinutes = -1;
+    refreshShowtimesDropdowns();
+    if (stMovieDropdown) stMovieDropdown->setSelectedIndex(-1);
+    if (stRoomFormDropdown) stRoomFormDropdown->setSelectedIndex(-1);
 }
 
 void CinemaUIApp::renderShowtimesView() {
@@ -965,11 +1119,12 @@ void CinemaUIApp::renderShowtimesView() {
     cHandV.setFillColor(sf::Color::White);
     window.draw(cHandV);
 
-    // Title: QUẢN LÝ SUẤT CHIẾU
+    // Title: QUẢN LÝ SUẤT CHIẾU (vertically centered inside header card)
     sf::Text mainTitle(toSfString("QUẢN LÝ SUẤT CHIẾU"), Theme::FontTitle, Theme::scaleFont(20));
     mainTitle.setStyle(sf::Text::Bold);
     mainTitle.setFillColor(sf::Color(15, 23, 42));
-    mainTitle.setPosition(leftColX + 72.f, titleCardY + 11.f);
+    sf::FloatRect mtB = mainTitle.getLocalBounds();
+    mainTitle.setPosition(leftColX + 72.f, std::round(titleCardY + (titleCardH - mtB.height) * 0.5f - mtB.top));
     window.draw(mainTitle);
 
     // Top action button (Create new)
@@ -1392,13 +1547,6 @@ void CinemaUIApp::renderShowtimesView() {
 
         // Pagination Footer inside Left Card
         float footPagingY = cardY + cardH - 36.f;
-        char pageInfoBuf[64];
-        snprintf(pageInfoBuf, sizeof(pageInfoBuf), "Hiển thị %d - %d trong tổng số %d suất chiếu",
-                 totalVisible == 0 ? 0 : (startIdx + 1), endIdx, totalVisible);
-        sf::Text pInfo(toSfString(pageInfoBuf), Theme::FontSecondary, Theme::scaleFont(11));
-        pInfo.setFillColor(sf::Color(100, 116, 139));
-        pInfo.setPosition(leftColX + 20.f, footPagingY + 4.f);
-        window.draw(pInfo);
 
         float btnSz = 28.f;
         float btnGap = 6.f;
@@ -1454,32 +1602,48 @@ void CinemaUIApp::renderShowtimesView() {
         if (!stDateFilterVal.empty()) showtimeTimelineDate = stDateFilterVal;
         std::string curDateDisplay = showtimeTimelineDate;
 
-        // Date Navigator on top right: [<] [Ngày: DD/MM/YYYY] [>]
-        float dtNavStartX = leftColX + leftColW - 190.f;
-        // Button '<'
-        RoundedRectRenderer::render(window, sf::Vector2f(dtNavStartX, cardY + 12.f), sf::Vector2f(24.f, 24.f), 6.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
-        sf::Text prevDayTxt("<", Theme::FontPrimary, Theme::scaleFont(12));
-        prevDayTxt.setStyle(sf::Text::Bold);
-        prevDayTxt.setFillColor(sf::Color(2, 132, 199));
-        prevDayTxt.setPosition(dtNavStartX + 7.f, cardY + 15.f);
-        window.draw(prevDayTxt);
+        // Calendar Date Picker Trigger Button on top right
+        float dtBtnX = leftColX + leftColW - 176.f;
+        float dtBtnY = cardY + 10.f;
+        float dtBtnW = 156.f;
+        float dtBtnH = 28.f;
+        sf::Color dtBg = stTimelineCalOpen ? sf::Color(224, 242, 254) : sf::Color(248, 250, 252);
+        sf::Color dtBorder = stTimelineCalOpen ? sf::Color(2, 132, 199) : sf::Color(203, 213, 225);
+        RoundedRectRenderer::render(window, sf::Vector2f(dtBtnX, dtBtnY), sf::Vector2f(dtBtnW, dtBtnH), 8.f, dtBg, 1.f, dtBorder);
 
-        // Date Display Badge
-        RoundedRectRenderer::render(window, sf::Vector2f(dtNavStartX + 28.f, cardY + 12.f), sf::Vector2f(130.f, 24.f), 6.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
-        sf::Text dtBadgeTxt(toSfString("Ngày: " + curDateDisplay), Theme::FontPrimary, Theme::scaleFont(10));
+        // Minimal calendar icon on left of date button
+        sf::RectangleShape calBox(sf::Vector2f(13.f, 12.f));
+        calBox.setPosition(dtBtnX + 12.f, dtBtnY + 9.f);
+        calBox.setFillColor(sf::Color::Transparent);
+        calBox.setOutlineThickness(1.3f);
+        calBox.setOutlineColor(sf::Color(2, 132, 199));
+        window.draw(calBox);
+        sf::RectangleShape calTop(sf::Vector2f(13.f, 3.f));
+        calTop.setPosition(dtBtnX + 12.f, dtBtnY + 9.f);
+        calTop.setFillColor(sf::Color(2, 132, 199));
+        window.draw(calTop);
+        sf::RectangleShape calPin1(sf::Vector2f(1.5f, 3.f));
+        calPin1.setPosition(dtBtnX + 15.f, dtBtnY + 6.5f);
+        calPin1.setFillColor(sf::Color(2, 132, 199));
+        window.draw(calPin1);
+        sf::RectangleShape calPin2(sf::Vector2f(1.5f, 3.f));
+        calPin2.setPosition(dtBtnX + 21.f, dtBtnY + 6.5f);
+        calPin2.setFillColor(sf::Color(2, 132, 199));
+        window.draw(calPin2);
+
+        sf::Text dtBadgeTxt(toSfString(curDateDisplay), Theme::FontPrimary, Theme::scaleFont(12));
         dtBadgeTxt.setStyle(sf::Text::Bold);
-        dtBadgeTxt.setFillColor(sf::Color(2, 132, 199));
+        dtBadgeTxt.setFillColor(sf::Color(15, 23, 42));
         sf::FloatRect dtb = dtBadgeTxt.getLocalBounds();
-        dtBadgeTxt.setPosition(std::round(dtNavStartX + 28.f + (130.f - dtb.width) / 2.f - dtb.left), std::round(cardY + 12.f + (24.f - dtb.height) / 2.f - dtb.top));
+        dtBadgeTxt.setPosition(std::round(dtBtnX + 34.f), std::round(dtBtnY + (dtBtnH - dtb.height) / 2.f - dtb.top));
         window.draw(dtBadgeTxt);
 
-        // Button '>'
-        RoundedRectRenderer::render(window, sf::Vector2f(dtNavStartX + 162.f, cardY + 12.f), sf::Vector2f(24.f, 24.f), 6.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
-        sf::Text nextDayTxt(">", Theme::FontPrimary, Theme::scaleFont(12));
-        nextDayTxt.setStyle(sf::Text::Bold);
-        nextDayTxt.setFillColor(sf::Color(2, 132, 199));
-        nextDayTxt.setPosition(dtNavStartX + 169.f, cardY + 15.f);
-        window.draw(nextDayTxt);
+        sf::Text dtChevron(toSfString(stTimelineCalOpen ? "▲" : "▼"), Theme::FontPrimary, Theme::scaleFont(9));
+        dtChevron.setFillColor(sf::Color(100, 116, 139));
+        sf::FloatRect chB = dtChevron.getLocalBounds();
+        dtChevron.setPosition(std::round(dtBtnX + dtBtnW - 18.f - chB.width * 0.5f - chB.left),
+                              std::round(dtBtnY + (dtBtnH - chB.height) * 0.5f - chB.top));
+        window.draw(dtChevron);
 
         // Time Ruler: 08:00 to 24:00 (16 hours = 960 mins)
         float rulerY = cardY + 50.f;
@@ -1584,13 +1748,6 @@ void CinemaUIApp::renderShowtimesView() {
                 window.draw(tTxt);
             }
         }
-
-        // Timeline footer note
-        float footTlY = cardY + cardH - 32.f;
-        sf::Text tlNote(toSfString("Ghi chú: Bản đồ hiển thị từ 08:00 đến 24:00. Bấm < hoặc > để xem ngày khác."), Theme::FontSecondary, Theme::scaleFont(11));
-        tlNote.setFillColor(sf::Color(100, 116, 139));
-        tlNote.setPosition(leftColX + 20.f, footTlY + 2.f);
-        window.draw(tlNote);
     }
     else if (showtimeSubTab == 2) {
         // ==========================================
@@ -1727,13 +1884,6 @@ void CinemaUIApp::renderShowtimesView() {
 
         // Pagination for SubTab 2
         float footPagingY = cardY + cardH - 36.f;
-        char pageInfoBuf[64];
-        snprintf(pageInfoBuf, sizeof(pageInfoBuf), "Hiển thị %d - %d trong tổng số %d phim",
-                 totalMovies == 0 ? 0 : (startM + 1), endM, totalMovies);
-        sf::Text pInfo(toSfString(pageInfoBuf), Theme::FontSecondary, Theme::scaleFont(11));
-        pInfo.setFillColor(sf::Color(100, 116, 139));
-        pInfo.setPosition(leftColX + 20.f, footPagingY + 4.f);
-        window.draw(pInfo);
 
         float btnSz = 28.f;
         float btnGap = 6.f;
@@ -1819,15 +1969,18 @@ void CinemaUIApp::renderShowtimesView() {
 
     if (stMovieDropdown) stMovieDropdown->draw(window);
 
-    int activeMovieIdx = stFormMovieIdx;
+    int activeMovieIdx = -1;
     if (stMovieDropdown && !stFilteredMovieIndices.empty()) {
         int dropSel = stMovieDropdown->getSelectedIndex();
         if (dropSel >= 0 && dropSel < static_cast<int>(stFilteredMovieIndices.size())) {
             activeMovieIdx = stFilteredMovieIndices[dropSel];
             stFormMovieIdx = activeMovieIdx;
+        } else {
+            stFormMovieIdx = -1;
         }
     }
-    int curDur = (!movieList.empty() && activeMovieIdx >= 0 && activeMovieIdx < static_cast<int>(movieList.size())) ? movieList[activeMovieIdx].getThoiLuong() : 120;
+    bool hasSelectedMovie = (!movieList.empty() && activeMovieIdx >= 0 && activeMovieIdx < static_cast<int>(movieList.size()));
+    int curDur = hasSelectedMovie ? movieList[activeMovieIdx].getThoiLuong() : 0;
 
     // Form Field 2: PHÒNG CHIẾU VẬN HÀNH *
     sf::Text lblRoom(toSfString("PHÒNG CHIẾU VẬN HÀNH *"), Theme::FontPrimary, Theme::scaleFont(11));
@@ -1855,56 +2008,61 @@ void CinemaUIApp::renderShowtimesView() {
     if (inputStDate) inputStDate->draw(window);
     if (inputStTime) inputStTime->draw(window);
 
-    // Form Field 4: Estimated Finish Time Card (NO cleaning time, clean and exact!)
+    // Form Field 4: Estimated Finish Time Card (NO cleaning time, clean and aligned)
     float estY = ST_FORM_EST_Y;
     RoundedRectRenderer::render(window, sf::Vector2f(formX, estY), sf::Vector2f(formW, ST_FORM_EST_H), 10.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
 
     sf::Text estLbl(toSfString("GIỜ KẾT THÚC DỰ KIẾN"), Theme::FontPrimary, Theme::scaleFont(11));
     estLbl.setStyle(sf::Text::Bold);
     estLbl.setFillColor(sf::Color(100, 116, 139));
-    estLbl.setPosition(formX + 16.f, estY + 12.f);
+    estLbl.setPosition(formX + 16.f, estY + 14.f);
     window.draw(estLbl);
 
-    // Calculate finish time based on start time + movie duration (handle cross-midnight)
-    std::string sTimeStr = inputStTime ? inputStTime->getText() : "09:00";
-    int sMins = 540;
-    stParseTimeToMinutes(sTimeStr, sMins);
-    int totalM = sMins + curDur;
-    int dayOffset = totalM / 1440;
-    int eH = (totalM / 60) % 24;
-    int eM = totalM % 60;
-    std::string periodStr = (eH >= 12 && eH < 18) ? "Chiều" : ((eH >= 18) ? "Tối" : ((eH >= 11) ? "Trưa" : "Sáng"));
-    char timeFinBuf[64];
-    if (dayOffset > 0) {
-        std::string curDateStr = inputStDate ? inputStDate->getText() : "";
-        int dd = 0, mm = 0, yy = 0;
-        if (DateFormat::parseDate(curDateStr, dd, mm, yy)) {
-            std::string nextDate = stAddDays(DateFormat::normalizeDate(curDateStr), dayOffset);
-            snprintf(timeFinBuf, sizeof(timeFinBuf), "%02d:%02d:00  %s (+%d ngày: %s)", eH, eM, periodStr.c_str(), dayOffset, nextDate.c_str());
+    // Only compute & display finish time when BOTH a valid movie and a valid start time are provided
+    std::string sTimeStr = inputStTime ? inputStTime->getText() : "";
+    int sMins = 0;
+    bool hasValidStart = (!sTimeStr.empty() && stParseTimeToMinutes(sTimeStr, sMins));
+    if (hasSelectedMovie && curDur > 0 && hasValidStart) {
+        int totalM = sMins + curDur;
+        int dayOffset = totalM / 1440;
+        int eH = (totalM / 60) % 24;
+        int eM = totalM % 60;
+        std::string periodStr = (eH >= 12 && eH < 18) ? "Chiều" : ((eH >= 18) ? "Tối" : ((eH >= 11) ? "Trưa" : "Sáng"));
+        char timeFinBuf[64];
+        if (dayOffset > 0) {
+            std::string curDateStr = inputStDate ? inputStDate->getText() : "";
+            int dd = 0, mm = 0, yy = 0;
+            if (DateFormat::parseDate(curDateStr, dd, mm, yy)) {
+                std::string nextDate = stAddDays(DateFormat::normalizeDate(curDateStr), dayOffset);
+                snprintf(timeFinBuf, sizeof(timeFinBuf), "%02d:%02d:00  %s (+%d ngày: %s)", eH, eM, periodStr.c_str(), dayOffset, nextDate.c_str());
+            } else {
+                snprintf(timeFinBuf, sizeof(timeFinBuf), "%02d:%02d:00  %s (+%d ngày)", eH, eM, periodStr.c_str(), dayOffset);
+            }
         } else {
-            snprintf(timeFinBuf, sizeof(timeFinBuf), "%02d:%02d:00  %s (+%d ngày)", eH, eM, periodStr.c_str(), dayOffset);
+            snprintf(timeFinBuf, sizeof(timeFinBuf), "%02d:%02d:00  %s", eH, eM, periodStr.c_str());
         }
-    } else {
-        snprintf(timeFinBuf, sizeof(timeFinBuf), "%02d:%02d:00  %s", eH, eM, periodStr.c_str());
+
+        unsigned int estFontSz = (dayOffset > 0) ? Theme::scaleFont(15) : Theme::scaleFont(18);
+        sf::Text estTime(stFitText(timeFinBuf, (dayOffset > 0) ? 15 : 18, formW - 64.f, true), Theme::FontPrimary, estFontSz);
+        estTime.setStyle(sf::Text::Bold);
+        estTime.setFillColor(sf::Color(2, 132, 199));
+        sf::FloatRect etB = estTime.getLocalBounds();
+        estTime.setPosition(std::round(formX + 16.f), std::round(estY + 56.f - etB.height * 0.5f - etB.top));
+        window.draw(estTime);
     }
 
-    sf::Text estTime(toSfString(timeFinBuf), Theme::FontPrimary, Theme::scaleFont(18));
-    estTime.setStyle(sf::Text::Bold);
-    estTime.setFillColor(sf::Color(2, 132, 199));
-    estTime.setPosition(formX + 16.f, estY + 30.f);
-    window.draw(estTime);
-
-    // Hourglass icon
+    // Hourglass icon (vertically centered inside est card)
+    float hgMidY = estY + ST_FORM_EST_H * 0.5f;
     sf::ConvexShape hgTop(3);
-    hgTop.setPoint(0, sf::Vector2f(formX + formW - 36.f, estY + 24.f));
-    hgTop.setPoint(1, sf::Vector2f(formX + formW - 16.f, estY + 24.f));
-    hgTop.setPoint(2, sf::Vector2f(formX + formW - 26.f, estY + 40.f));
+    hgTop.setPoint(0, sf::Vector2f(formX + formW - 36.f, hgMidY - 14.f));
+    hgTop.setPoint(1, sf::Vector2f(formX + formW - 18.f, hgMidY - 14.f));
+    hgTop.setPoint(2, sf::Vector2f(formX + formW - 27.f, hgMidY));
     hgTop.setFillColor(sf::Color(2, 132, 199));
     window.draw(hgTop);
     sf::ConvexShape hgBot(3);
-    hgBot.setPoint(0, sf::Vector2f(formX + formW - 26.f, estY + 40.f));
-    hgBot.setPoint(1, sf::Vector2f(formX + formW - 16.f, estY + 56.f));
-    hgBot.setPoint(2, sf::Vector2f(formX + formW - 36.f, estY + 56.f));
+    hgBot.setPoint(0, sf::Vector2f(formX + formW - 27.f, hgMidY));
+    hgBot.setPoint(1, sf::Vector2f(formX + formW - 18.f, hgMidY + 14.f));
+    hgBot.setPoint(2, sf::Vector2f(formX + formW - 36.f, hgMidY + 14.f));
     hgBot.setFillColor(sf::Color(2, 132, 199));
     window.draw(hgBot);
 
@@ -1997,5 +2155,98 @@ void CinemaUIApp::renderShowtimesView() {
     c4Val.setStyle(sf::Text::Bold); c4Val.setFillColor(sf::Color(120, 53, 15));
     c4Val.setPosition(c4X + 20.f, kpiY + 27.f);
     window.draw(c4Val);
+
+    // Interactive Calendar Date Picker Popup for Timeline (matching Staff CRM calendar style)
+    if (showtimeSubTab == 1 && stTimelineCalOpen) {
+        auto drawCalCentered = [&](const std::string& str, float cx, float cy, unsigned int sz, sf::Color col, bool bold = false) {
+            sf::Text t(toSfString(str), Theme::FontPrimary, Theme::scaleFont(sz));
+            if (bold) t.setStyle(sf::Text::Bold);
+            t.setFillColor(col);
+            sf::FloatRect b = t.getLocalBounds();
+            t.setPosition(std::round(cx - b.width * 0.5f - b.left), std::round(cy - b.height * 0.5f - b.top));
+            window.draw(t);
+        };
+
+        float popW = 292.f;
+        float popH = 304.f;
+        float popX = leftColX + leftColW - 20.f - popW;
+        float popY = cardY + 42.f;
+
+        RoundedRectRenderer::render(window, sf::Vector2f(popX, popY), sf::Vector2f(popW, popH), 12.f, sf::Color::White, 1.5f, sf::Color(148, 163, 184));
+
+        // Header: <  Tháng M / YYYY  >
+        RoundedRectRenderer::render(window, sf::Vector2f(popX + 12.f, popY + 12.f), sf::Vector2f(30.f, 28.f), 6.f, sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
+        drawCalCentered("<", popX + 27.f, popY + 26.f, 14, sf::Color(51, 65, 85), true);
+
+        std::string monthHdr = "Tháng " + std::to_string(stTimelineCalMonth) + " / " + std::to_string(stTimelineCalYear);
+        drawCalCentered(monthHdr, popX + popW * 0.5f, popY + 26.f, 14, sf::Color(15, 23, 42), true);
+
+        RoundedRectRenderer::render(window, sf::Vector2f(popX + popW - 42.f, popY + 12.f), sf::Vector2f(30.f, 28.f), 6.f, sf::Color(241, 245, 249), 1.f, sf::Color(203, 213, 225));
+        drawCalCentered(">", popX + popW - 27.f, popY + 26.f, 14, sf::Color(51, 65, 85), true);
+
+        // Day of week header
+        const char* dowLabels[7] = {"T2", "T3", "T4", "T5", "T6", "T7", "CN"};
+        float gridX = popX + 12.f;
+        float cellW = 38.f;
+        for (int c = 0; c < 7; ++c) {
+            drawCalCentered(dowLabels[c], gridX + static_cast<float>(c) * cellW + cellW * 0.5f, popY + 58.f, 12, sf::Color(100, 116, 139), true);
+        }
+
+        // Compute days grid
+        std::tm firstDay{};
+        firstDay.tm_year = stTimelineCalYear - 1900;
+        firstDay.tm_mon = stTimelineCalMonth - 1;
+        firstDay.tm_mday = 1;
+        firstDay.tm_hour = 12;
+        std::mktime(&firstDay);
+        int mondayOffset = (firstDay.tm_wday + 6) % 7;
+        int totalDays = stDaysInMonth(stTimelineCalMonth, stTimelineCalYear);
+
+        int td = 1, tmM = 1, ty = 2026;
+        DateFormat::parseDate(stTodayStr(), td, tmM, ty);
+        int selD = 0, selM = 0, selY = 0;
+        DateFormat::parseDate(showtimeTimelineDate, selD, selM, selY);
+
+        sf::Vector2f mPos = window.mapPixelToCoords(sf::Mouse::getPosition(window));
+        float gridY = popY + 78.f;
+        float cellH = 30.f;
+        for (int d = 1; d <= totalDays; ++d) {
+            int slot = mondayOffset + (d - 1);
+            int col = slot % 7;
+            int row = slot / 7;
+            float cx = gridX + static_cast<float>(col) * cellW;
+            float cy = gridY + static_cast<float>(row) * cellH;
+
+            bool isSelected = (d == selD && stTimelineCalMonth == selM && stTimelineCalYear == selY);
+            bool isToday = (d == td && stTimelineCalMonth == tmM && stTimelineCalYear == ty);
+            bool isHov = (mPos.x >= cx && mPos.x <= cx + cellW - 2.f && mPos.y >= cy && mPos.y <= cy + cellH - 2.f);
+
+            sf::Color bg = sf::Color::Transparent;
+            sf::Color border = sf::Color::Transparent;
+            sf::Color txtCol = sf::Color(30, 41, 59);
+            if (isSelected) {
+                bg = sf::Color(2, 132, 199);
+                txtCol = sf::Color::White;
+            } else if (isToday) {
+                bg = sf::Color(240, 249, 255);
+                border = sf::Color(186, 230, 253);
+                txtCol = sf::Color(2, 132, 199);
+            } else if (isHov) {
+                bg = sf::Color(241, 245, 249);
+            }
+            if (bg != sf::Color::Transparent || border != sf::Color::Transparent) {
+                RoundedRectRenderer::render(window, sf::Vector2f(cx, cy), sf::Vector2f(cellW - 2.f, cellH - 2.f), 6.f, bg, (border != sf::Color::Transparent ? 1.f : 0.f), border);
+            }
+            drawCalCentered(std::to_string(d), cx + (cellW - 2.f) * 0.5f, cy + (cellH - 2.f) * 0.5f, 12, txtCol, isSelected || isToday);
+        }
+
+        // Footer buttons: "Hôm nay" and "Đóng"
+        float footY = popY + popH - 38.f;
+        RoundedRectRenderer::render(window, sf::Vector2f(popX + 14.f, footY), sf::Vector2f(96.f, 28.f), 6.f, sf::Color(240, 249, 255), 1.f, sf::Color(186, 230, 253));
+        drawCalCentered("Hôm nay", popX + 62.f, footY + 14.f, 12, sf::Color(2, 132, 199), true);
+
+        RoundedRectRenderer::render(window, sf::Vector2f(popX + popW - 86.f, footY), sf::Vector2f(72.f, 28.f), 6.f, sf::Color(248, 250, 252), 1.f, sf::Color(203, 213, 225));
+        drawCalCentered("Đóng", popX + popW - 50.f, footY + 14.f, 12, sf::Color(71, 85, 105), true);
+    }
 }
 } // namespace UI

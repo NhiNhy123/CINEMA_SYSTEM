@@ -6,6 +6,7 @@
 #include <string>
 #include <memory>
 #include <map>
+#include <unordered_map>
 
 #include "UITheme.h"
 #include "RoundedRectRenderer.h"
@@ -177,6 +178,8 @@ private:
     int movieCurrentPage;
     bool showMovieSpotlight;
     int spotlightMovieIdx;
+    bool movieAddMode = false;
+    int moviePrevSelectedIdx = -1;
     std::map<std::string, std::shared_ptr<sf::Texture>> moviePosterTextures;
 
     std::unique_ptr<RoundRectButton> btnSubTabMovies;
@@ -208,6 +211,7 @@ private:
     std::unique_ptr<RoundRectButton> btnMovieUpdate;
     std::unique_ptr<RoundRectButton> btnMovieDelete;
     std::unique_ptr<RoundRectButton> btnMovieClear;
+    std::unique_ptr<RoundRectButton> btnMovieAddClose;
 
     // Genre Form Inputs & Buttons
     std::unique_ptr<UIInputBox> inputGenreId;
@@ -227,6 +231,7 @@ private:
     std::string currentShowtimeId;
     std::unique_ptr<DropdownBox> showtimeDropdown;
     std::vector<VisualSeat> currentSeats;
+    std::unordered_map<std::string, double> currentSeatPricesById;
     std::vector<std::string> selectedSeatCodes;
     double bookingTotalPrice;
     std::unique_ptr<UIInputBox> inputCustomerPhone;
@@ -289,6 +294,8 @@ private:
     std::vector<std::string> posAvailableMovieIds;
     int posSeatScrollPage = 0;
     int posFnbScrollPage = 0;
+    float posSeatScrollOffset = 0.f;
+    float posFnbScrollOffset = 0.f;
     bool posFnbModalOpen = false;
     int posFnbModalCategory = 0; // 0: Tất cả, 1: Combo, 2: Bắp, 3: Nước
     int posFnbModalScrollOffset = 0;
@@ -630,6 +637,9 @@ private:
     int showtimeCurrentPage;
     int stLastValidMinutes;
     std::string showtimeTimelineDate;
+    bool stTimelineCalOpen = false;
+    int stTimelineCalYear = 2026;
+    int stTimelineCalMonth = 12;
     std::unique_ptr<RoundRectButton> btnStTabList;
     std::unique_ptr<RoundRectButton> btnStTabTimeline;
     std::unique_ptr<RoundRectButton> btnStTabByMovie;
@@ -893,6 +903,7 @@ private:
 
     void refreshPosShowtimesDropdown();
     void recalculatePosTotals();
+    bool ensureStaffHasOpenShiftForPos(std::string& outShiftId, bool showPopup = true);
     void openPosQuickRegModal(const std::string& prefillPhone);
     bool submitPosQuickRegister();
     int getPosRemainingSeats(const std::string& maSuatChieu) const;
@@ -902,9 +913,15 @@ private:
     void generateSeatsForRoom(const std::string& roomId, int capacity, const std::string& techType);
     void refreshShowtimesDropdowns();
     void refreshFormMovieDropdownForDate();
+    void openStTimelineCalendar();
+    bool handleStTimelineCalendarClick(sf::Vector2f mousePos);
     void refreshAgeRatingDropdowns();
     void syncMovieFormAgeDropdown(const std::string& ageCode);
     void addNewAgeRating(const std::string& newAge);
+    std::string generateNextMovieId() const;
+    void syncMovieFormPositions(float cardX, float cardY, float cardW);
+    void enterMovieAddMode();
+    void exitMovieAddMode();
     void handleEvents();
     void update(float dt);
     void render();

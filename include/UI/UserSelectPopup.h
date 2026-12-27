@@ -91,6 +91,41 @@ public:
     }
 
     void updateLayout() {
+        float targetW = 460.f;
+        unsigned int titleFontSz = Theme::scaleFont(20);
+        unsigned int msgFontSz = Theme::scaleFont(15);
+
+        sf::Text probeTitle(toSfString(title), Theme::FontPrimary, titleFontSz);
+        probeTitle.setStyle(sf::Text::Bold);
+        if (probeTitle.getLocalBounds().width + 64.f > targetW) {
+            targetW = std::min(580.f, std::max(targetW, std::ceil(probeTitle.getLocalBounds().width + 64.f)));
+        }
+
+        std::vector<sf::String> titleLines = wrapSfTextLines(
+            Theme::FontPrimary,
+            toSfString(title),
+            titleFontSz,
+            targetW - 56.f,
+            sf::Text::Bold
+        );
+        if (titleLines.size() > 2) titleLines.resize(2);
+
+        std::vector<sf::String> msgLines = wrapSfTextLines(
+            Theme::FontPrimary,
+            toSfString(message),
+            msgFontSz,
+            targetW - 56.f
+        );
+        if (msgLines.size() > 10) msgLines.resize(10);
+
+        float titleLineStep = static_cast<float>(titleFontSz) + 6.f;
+        float msgLineStep = static_cast<float>(msgFontSz) + 7.f;
+        float titleBlockH = static_cast<float>(std::max<std::size_t>(1, titleLines.size())) * titleLineStep;
+        float msgBlockH = static_cast<float>(msgLines.size()) * msgLineStep;
+        float targetH = std::max(220.f, 34.f + titleBlockH + 14.f + msgBlockH + 80.f);
+        targetH = std::min(targetH, windowSize.y - 60.f);
+
+        cardSize = sf::Vector2f(std::round(targetW), std::round(targetH));
         cardPos = sf::Vector2f(
             std::round((windowSize.x - cardSize.x) / 2.0f),
             std::round((windowSize.y - cardSize.y) / 2.0f)
@@ -219,39 +254,55 @@ public:
             accentCol
         );
 
-        // Centered Title
-        sf::Text titleText;
-        titleText.setFont(Theme::FontPrimary);
-        titleText.setCharacterSize(Theme::scaleFont(22));
-        titleText.setStyle(sf::Text::Bold);
-        titleText.setFillColor(sf::Color(15, 23, 42));
-        titleText.setString(toSfString(title));
-        sf::FloatRect tb = titleText.getLocalBounds();
-        titleText.setPosition(
-            std::round(cardPos.x + (cardSize.x - tb.width) / 2.0f - tb.left),
-            std::round(cardPos.y + 32.f - tb.top)
+        // Centered Title (wrapped cleanly inside card width)
+        unsigned int titleFontSz = Theme::scaleFont(20);
+        unsigned int msgFontSz = Theme::scaleFont(15);
+        std::vector<sf::String> titleLines = wrapSfTextLines(
+            Theme::FontPrimary,
+            toSfString(title),
+            titleFontSz,
+            cardSize.x - 56.f,
+            sf::Text::Bold
         );
-        target.draw(titleText);
+        if (titleLines.size() > 2) titleLines.resize(2);
 
-        // Centered Message (with automatic line wrapping inside card)
+        float titleLineStep = static_cast<float>(titleFontSz) + 6.f;
+        float titleStartY = cardPos.y + 30.f;
+        for (std::size_t ti = 0; ti < titleLines.size(); ++ti) {
+            sf::Text titleText;
+            titleText.setFont(Theme::FontPrimary);
+            titleText.setCharacterSize(titleFontSz);
+            titleText.setStyle(sf::Text::Bold);
+            titleText.setFillColor(sf::Color(15, 23, 42));
+            titleText.setString(titleLines[ti]);
+            sf::FloatRect tb = titleText.getLocalBounds();
+            titleText.setPosition(
+                std::round(cardPos.x + (cardSize.x - tb.width) / 2.0f - tb.left),
+                std::round(titleStartY + static_cast<float>(ti) * titleLineStep - tb.top)
+            );
+            target.draw(titleText);
+        }
+
+        // Centered Message (with automatic line wrapping at scaled font size, no 3-line truncation)
         std::vector<sf::String> msgLines = wrapSfTextLines(
             Theme::FontPrimary,
             toSfString(message),
-            15,
-            cardSize.x - 48.f
+            msgFontSz,
+            cardSize.x - 56.f
         );
-        if (msgLines.size() > 3) msgLines.resize(3);
-        float startMsgY = (msgLines.size() <= 1) ? (cardPos.y + 84.f) : (cardPos.y + 72.f);
+        if (msgLines.size() > 10) msgLines.resize(10);
+        float msgLineStep = static_cast<float>(msgFontSz) + 7.f;
+        float startMsgY = titleStartY + static_cast<float>(std::max<std::size_t>(1, titleLines.size())) * titleLineStep + 14.f;
         for (std::size_t idx = 0; idx < msgLines.size(); ++idx) {
             sf::Text msgText;
             msgText.setFont(Theme::FontPrimary);
-            msgText.setCharacterSize(Theme::scaleFont(15));
+            msgText.setCharacterSize(msgFontSz);
             msgText.setFillColor(sf::Color(71, 85, 105));
             msgText.setString(msgLines[idx]);
             sf::FloatRect mb = msgText.getLocalBounds();
             msgText.setPosition(
                 std::round(cardPos.x + (cardSize.x - mb.width) / 2.0f - mb.left),
-                std::round(startMsgY + static_cast<float>(idx) * 22.f - mb.top)
+                std::round(startMsgY + static_cast<float>(idx) * msgLineStep - mb.top)
             );
             target.draw(msgText);
         }
